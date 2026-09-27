@@ -208,6 +208,12 @@ textarea:focus-visible, [tabindex]:focus-visible {
 /* Bloc déjà atteint avant l'hydratation : affichage direct, aucun fondu tardif */
 .reveal.is-instant, .reveal-stagger.is-instant > * { transition: none !important; transition-delay: 0s !important; }
 
+/* Taille de cible minimale, à toutes les tailles d'écran (WCAG 2.2, 2.5.8).
+   Les liens du pied de page mesuraient 17 px de haut pour 12 px d'interligne :
+   deux cibles voisines se chevauchaient. 24 px règle le cas sans rien déplacer,
+   la hauteur étant déjà occupée par l'interligne. */
+nav a, nav button, footer nav a { min-height: 24px; display: inline-flex; align-items: center; }
+
 /* Cibles tactiles confortables sur téléphone (recommandation : 44 px) */
 @media (max-width: 767px) {
   nav a, nav button, footer nav a { min-height: 44px; display: inline-flex; align-items: center; }

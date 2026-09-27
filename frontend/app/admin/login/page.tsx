@@ -51,15 +51,21 @@ export default function AdminLogin() {
           </div>
           {step === "login" ? (
             <form onSubmit={handleLogin} className="flex flex-col gap-4">
-              <input type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} className="input" required />
-              <input type="password" placeholder="Mot de passe" value={password} onChange={(e) => setPassword(e.target.value)} className="input" required />
+              <label className="flex flex-col gap-1.5"><span className="field-label">Email</span>
+                <input type="email" autoComplete="email" placeholder="vous@studio.fr" value={email} onChange={(e) => setEmail(e.target.value)} className="input" required />
+              </label>
+              <label className="flex flex-col gap-1.5"><span className="field-label">Mot de passe</span>
+                <input type="password" autoComplete="current-password" placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} className="input" required />
+              </label>
               {error && <p role="alert" className="text-terracotta text-sm text-center">{error}</p>}
               <button type="submit" disabled={loading} className="btn btn-primary w-full mt-2">{loading ? "Connexion…" : "Se connecter"}</button>
             </form>
           ) : (
             <form onSubmit={handleTotp} className="flex flex-col gap-4">
               <p className="text-sm text-ink-soft text-center">Entrez le code de votre application d’authentification.</p>
-              <input type="text" inputMode="numeric" placeholder="123456" value={totp} onChange={(e) => setTotp(e.target.value)} className="input text-center tracking-[0.4em]" maxLength={6} required />
+              <label className="flex flex-col gap-1.5"><span className="field-label text-center">Code à 6 chiffres</span>
+                <input type="text" inputMode="numeric" autoComplete="one-time-code" placeholder="123456" value={totp} onChange={(e) => setTotp(e.target.value)} className="input text-center tracking-[0.4em]" maxLength={6} required />
+              </label>
               {error && <p role="alert" className="text-terracotta text-sm text-center">{error}</p>}
               <button type="submit" disabled={loading} className="btn btn-primary w-full mt-2">{loading ? "Vérification…" : "Vérifier"}</button>
             </form>

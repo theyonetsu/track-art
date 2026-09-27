@@ -7,7 +7,7 @@ export default function Page() {
   return (
     <LegalPage eyebrow="Traceurs" title="Cookies et stockages">
       <p>
-        <strong>{SITE.nom} ne dépose aucun cookie.</strong> Pas de mesure d&apos;audience, pas de Google
+        <strong>{SITE.nom} ne dépose aucun cookie.</strong>{" "}Pas de mesure d&apos;audience, pas de Google
         Analytics, pas de pixel publicitaire, pas de bouton de réseau social. C&apos;est pour cette raison
         qu&apos;aucune bannière de consentement ne s&apos;affiche : il n&apos;y a rien à consentir.
       </p>
@@ -21,7 +21,7 @@ export default function Page() {
       </p>
       {STOCKAGES.map((s) => (
         <p key={s.nom}>
-          <strong>{s.nom}</strong> ({s.type}) — {s.finalite.toLowerCase()}. {s.categorie}. Durée :{" "}
+          <strong>{s.nom}</strong>{" "}({s.type}) — {s.finalite.toLowerCase()}. {s.categorie}. Durée :{" "}
           {s.duree.toLowerCase()}.
         </p>
       ))}

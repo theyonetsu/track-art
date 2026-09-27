@@ -17,7 +17,7 @@ export default function Page() {
         Un achat en ligne ouvre normalement un délai de rétractation de quatorze jours. La loi prévoit une
         exception pour les contenus numériques fournis immédiatement : l&apos;article L221-28 13° du Code de
         la consommation. Elle ne s&apos;applique que si vous avez expressément demandé la livraison immédiate
-        <em> et</em> reconnu que vous perdiez ainsi votre droit de rétractation.
+        <em> et</em>{" "}reconnu que vous perdiez ainsi votre droit de rétractation.
       </p>
       <p>
         C&apos;est exactement ce qui se passe au moment du paiement : la mention vous est présentée avant que
@@ -25,7 +25,7 @@ export default function Page() {
         débloquées, l&apos;achat est donc définitif.
       </p>
       <p>
-        <strong>Tant que vous n&apos;avez pas payé, rien n&apos;est engagé.</strong> Vous pouvez modifier
+        <strong>Tant que vous n&apos;avez pas payé, rien n&apos;est engagé.</strong>{" "}Vous pouvez modifier
         votre sélection autant de fois que vous le souhaitez.
       </p>
 
@@ -35,19 +35,19 @@ export default function Page() {
         sans discussion, dans les situations suivantes :
       </p>
       <p>
-        <strong>Le paiement a été débité sans que les photos soient débloquées.</strong> C&apos;est le cas
+        <strong>Le paiement a été débité sans que les photos soient débloquées.</strong>{" "}C&apos;est le cas
         le plus fréquent : une coupure au mauvais moment. Signalez-le, nous vérifions la transaction et
         nous débloquons les fichiers ou nous remboursons.
       </p>
       <p>
-        <strong>Vous avez été débité deux fois pour le même achat.</strong> Le doublon est remboursé.
+        <strong>Vous avez été débité deux fois pour le même achat.</strong>{" "}Le doublon est remboursé.
       </p>
       <p>
-        <strong>Les fichiers livrés sont inexploitables</strong> — corrompus, vides, ou sans rapport avec la
+        <strong>Les fichiers livrés sont inexploitables</strong>{" "}— corrompus, vides, ou sans rapport avec la
         galerie achetée.
       </p>
       <p>
-        <strong>La galerie est devenue inaccessible par notre faute</strong> avant la fin de sa durée de
+        <strong>La galerie est devenue inaccessible par notre faute</strong>{" "}avant la fin de sa durée de
         validité, et nous n&apos;avons pas pu la rétablir.
       </p>
       <p>

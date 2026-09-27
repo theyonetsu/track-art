@@ -53,12 +53,12 @@ export default function Inscription() {
             <h1 className="font-serif text-4xl">Créer mon compte</h1>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <label className="flex flex-col gap-1.5"><span className="field-label">Prénom et nom</span><input className="input" value={form.name} onChange={set("name")} placeholder="Camille Durand" required /></label>
-            <label className="flex flex-col gap-1.5"><span className="field-label">Nom du studio (optionnel)</span><input className="input" value={form.studioName} onChange={set("studioName")} placeholder="Studio Lumière" /></label>
+            <label className="flex flex-col gap-1.5"><span className="field-label">Prénom et nom</span><input autoComplete="name" className="input" value={form.name} onChange={set("name")} placeholder="Camille Durand" required /></label>
+            <label className="flex flex-col gap-1.5"><span className="field-label">Nom du studio (optionnel)</span><input autoComplete="organization" className="input" value={form.studioName} onChange={set("studioName")} placeholder="Studio Lumière" /></label>
           </div>
-          <label className="flex flex-col gap-1.5"><span className="field-label">Email</span><input type="email" className="input" value={form.email} onChange={set("email")} placeholder="vous@studio.fr" required /></label>
-          <label className="flex flex-col gap-1.5"><span className="field-label">Téléphone (optionnel)</span><input type="tel" className="input" value={form.phone} onChange={set("phone")} placeholder="+33 6 00 00 00 00" /></label>
-          <label className="flex flex-col gap-1.5"><span className="field-label">Mot de passe</span><input type="password" className="input" value={form.password} onChange={set("password")} placeholder="8 caractères minimum" minLength={8} required /></label>
+          <label className="flex flex-col gap-1.5"><span className="field-label">Email</span><input type="email" autoComplete="email" className="input" value={form.email} onChange={set("email")} placeholder="vous@studio.fr" required /></label>
+          <label className="flex flex-col gap-1.5"><span className="field-label">Téléphone (optionnel)</span><input type="tel" autoComplete="tel" className="input" value={form.phone} onChange={set("phone")} placeholder="+33 6 00 00 00 00" /></label>
+          <label className="flex flex-col gap-1.5"><span className="field-label">Mot de passe</span><input type="password" autoComplete="new-password" className="input" value={form.password} onChange={set("password")} placeholder="8 caractères minimum" minLength={8} required /></label>
           {error && <p role="alert" className="text-terracotta text-sm">{error}</p>}
           <button type="submit" disabled={loading} className="btn btn-accent w-full mt-2">{loading ? "Création…" : "Créer mon compte"}</button>
           <p className="help text-center">En créant un compte vous acceptez nos <Link href="/cgv" className="link-underline text-ink">conditions générales</Link> et notre <Link href="/confidentialite" className="link-underline text-ink">politique de confidentialité</Link>.</p>

@@ -55,7 +55,7 @@ export default function Page() {
       <h2>Ce que nous collectons, et pourquoi</h2>
       {TRAITEMENTS.map((t) => (
         <p key={t.finalite}>
-          <strong>{t.finalite}.</strong> {t.donnees}. Base légale : {t.base.toLowerCase()}.
+          <strong>{t.finalite}.</strong>{" "}{t.donnees}. Base légale : {t.base.toLowerCase()}.
         </p>
       ))}
       <p>
@@ -78,7 +78,7 @@ export default function Page() {
       </p>
       {SOUS_TRAITANTS.map((s) => (
         <p key={s.nom}>
-          <strong>{s.nom}</strong> — {s.role.toLowerCase()} ({s.pays}). {s.donnees}. {s.garantie}.
+          <strong>{s.nom}</strong>{" "}— {s.role.toLowerCase()} ({s.pays}). {s.donnees}. {s.garantie}.
         </p>
       ))}
       <p>
@@ -90,7 +90,7 @@ export default function Page() {
       <h2>Combien de temps nous les gardons</h2>
       {CONSERVATION.map((c) => (
         <p key={c.quoi}>
-          <strong>{c.quoi}</strong> — {c.duree.charAt(0).toLowerCase() + c.duree.slice(1)}.
+          <strong>{c.quoi}</strong>{" "}— {c.duree.charAt(0).toLowerCase() + c.duree.slice(1)}.
         </p>
       ))}
       <p>

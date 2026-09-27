@@ -65,7 +65,7 @@ export default function GalleryGate({ slug, initialGallery, initialPhotos, paypa
         <p className="text-sm text-ink-soft">{t.private}</p>
         {checking ? <p className="meta">{t.checking}</p> : (
           <>
-            <input type="password" className="input text-center tracking-[0.3em]" placeholder={t.password} value={password} onChange={(e) => setPassword(e.target.value)} autoFocus required />
+            <input type="password" aria-label={t.password} autoComplete="current-password" className="input text-center tracking-[0.3em]" placeholder={t.password} value={password} onChange={(e) => setPassword(e.target.value)} autoFocus required />
             {error && <p role="alert" className="text-terracotta text-sm">{error}</p>}
             <button type="submit" disabled={loading} className="btn btn-primary w-full">{loading ? t.opening : t.open}</button>
           </>
