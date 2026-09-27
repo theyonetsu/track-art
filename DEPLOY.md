@@ -133,3 +133,97 @@ Brevo → SMTP & API → copier hôte, port, login, clé SMTP. Backend : `SMTP_H
 - Remplir les crochets des pages Mentions légales, Confidentialité, CGV, Contact (`frontend/app/...`).
 - Remplacer les visuels `frontend/public/showcase/*.webp` par de vraies photos (mêmes noms).
 - Vérifier `https://api.trak.art/health` : `paypal: configured`, `smtp: configured`, `storage: r2`.
+
+---
+
+# AVANT LANCEMENT — les trois verrous restants (état au 27 septembre)
+
+La sonde le dit en une requête : `https://frontend-production-2af9.up.railway.app/api/health`
+
+```json
+{"paypal":"placeholder","smtp":"placeholder","storage":"r2","db":"ok","mode":"sandbox"}
+```
+
+`placeholder` = la variable existe mais contient une valeur d'exemple. Le service
+ne marchera pas. Tant que ces trois lignes ne disent pas `configured` et `live`,
+le site n'est pas vendable.
+
+## Verrou 1 — PayPal en réel
+
+Le compte utilisé jusqu'ici est un compte **sandbox** : argent fictif. Pour
+encaisser réellement il faut un compte PayPal **professionnel** (gratuit à
+ouvrir, aucune société requise — un auto-entrepreneur y accède avec son SIRET).
+
+1. https://developer.paypal.com/dashboard/applications/live — bascule **Live**,
+   pas Sandbox. Le bandeau en haut doit dire « Live ».
+2. *Create App* → type **Merchant** → nom : `Track.Art`.
+3. Relever **Client ID** et **Secret**. Ils sont différents de ceux de sandbox :
+   le Client ID live commence en général par `A` lui aussi, mais il est associé
+   à votre vrai compte. Ne pas les mélanger, sinon PayPal répond
+   `invalid_client` sans plus d'explication.
+4. Sur Railway, service **backend** → Variables :
+   - `PAYPAL_CLIENT_ID` = le Client ID live
+   - `PAYPAL_CLIENT_SECRET` = le Secret live
+   - `PAYPAL_MODE` = `live`
+5. Service **frontend** → `PAYPAL_CLIENT_ID` = **le même** Client ID live.
+   (Deux services, une seule valeur. C'est l'erreur la plus fréquente.)
+6. Deploy sur les deux services, puis vérifier `/api/health` :
+   `"paypal":"configured"` et `"mode":"live"`.
+
+Premier test réel : acheter une photo à 1 € sur sa propre galerie avec sa propre
+carte, vérifier que le fichier se débloque, puis se rembourser depuis PayPal.
+
+## Verrou 2 — l'envoi d'e-mails
+
+Aujourd'hui **aucun e-mail ne part** : ni lien de galerie, ni rappel
+d'expiration, ni confirmation de paiement. C'est la fonction principale du
+service. Les variables Railway contiennent `smtp.example.com` et
+`user@example.com`, valeurs d'exemple jamais remplacées.
+
+Brevo (ex-Sendinblue), gratuit jusqu'à 300 e-mails/jour, serveurs en France :
+
+1. Créer un compte sur https://www.brevo.com
+2. **Senders, Domains & Dedicated IPs** → *Senders* → ajouter une adresse
+   d'expéditeur et la valider par le lien reçu. Sans domaine à soi, utiliser son
+   adresse personnelle ; avec `trackart.fr`, déclarer le domaine et poser les
+   enregistrements DKIM/SPF fournis (c'est ce qui évite le dossier spam).
+3. **SMTP & API** → onglet *SMTP* → relever le login et la **clé SMTP**
+   (ce n'est pas le mot de passe du compte Brevo).
+4. Railway, service **backend** :
+   - `SMTP_HOST` = `smtp-relay.brevo.com`
+   - `SMTP_PORT` = `587`
+   - `SMTP_SECURE` = `false`
+   - `SMTP_USER` = le login Brevo
+   - `SMTP_PASS` = la clé SMTP
+   - `SMTP_FROM` = l'adresse validée à l'étape 2
+5. Deploy, puis vérifier `/api/health` : `"smtp":"configured"`.
+   Les logs du backend affichent `SMTP connecté : smtp-relay.brevo.com:587`
+   au démarrage — s'ils affichent une erreur, c'est le login ou la clé.
+
+Test : créer une galerie, renseigner son propre e-mail comme client, cliquer
+« Envoyer le lien par e-mail ». Vérifier aussi le dossier indésirables.
+
+## Verrou 3 — les mentions légales
+
+Fichier unique à compléter : `frontend/app/lib/legal.ts`. Les cinq pages légales
+le lisent, il n'y a rien d'autre à modifier.
+
+En entreprise individuelle, l'éditeur est une personne physique : la loi (LCEN,
+art. 6 III-1 a) impose de publier **nom, prénom, adresse et numéro SIRET**. Ce
+n'est pas une formalité décorative — c'est exactement ce qui distingue un site
+sérieux d'un site suspect aux yeux d'un client, et son absence est sanctionnable.
+
+- `ENTREPRISE.nom` et `ENTREPRISE.directeurPublication` : prénom et nom
+- `ENTREPRISE.adresse` : l'adresse déclarée à l'URSSAF
+- `ENTREPRISE.siret` : les 14 chiffres
+- `ENTREPRISE.ville` : ville du siège (juridiction compétente)
+- `IDENTITE_COMPLETE` : passer à `true` — cela retire le bandeau
+  « informations en cours de finalisation » des mentions légales
+
+## Ordre conseillé
+
+1. Mentions légales (5 minutes, une seule modification de fichier)
+2. Brevo (15 minutes) — sans e-mail, le service ne livre rien
+3. PayPal live (15 minutes)
+4. Achat du domaine `trackart.fr`, puis branchement sur Railway
+5. Un parcours complet de bout en bout avant de partager la moindre adresse
