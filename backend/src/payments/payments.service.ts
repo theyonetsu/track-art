@@ -150,6 +150,27 @@ export class PaymentsService {
       throw new BadRequestException('Paiement non complété');
     }
 
+    /**
+     * Le chemin Stripe comparait déjà le montant encaissé au montant attendu,
+     * pas celui de PayPal : seul le statut était vérifié. Une capture partielle
+     * ou dans une autre devise passait donc pour un paiement complet, et les
+     * photos étaient livrées. En mode réel, c'est de l'argent perdu.
+     */
+    const encaisse = capture?.purchase_units?.[0]?.payments?.captures?.[0]?.amount;
+    if (encaisse) {
+      const montant = Number(encaisse.value);
+      const devise = String(encaisse.currency_code ?? '');
+      // Tolérance d'un centime : PayPal arrondit parfois le dernier chiffre.
+      if (devise !== 'EUR' || !Number.isFinite(montant) || Math.abs(montant - payment.amount) > 0.01) {
+        this.logger.error(
+          `Paiement ${payment.id} : montant encaissé ${montant} ${devise} ≠ attendu ${payment.amount} EUR`,
+        );
+        throw new BadRequestException('Le montant encaissé ne correspond pas à la commande.');
+      }
+    } else {
+      this.logger.warn(`Paiement ${payment.id} : PayPal n'a pas renvoyé de montant capturé, contrôle impossible`);
+    }
+
     return this.applyPayment(payment);
   }
 

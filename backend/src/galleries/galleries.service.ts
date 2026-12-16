@@ -313,7 +313,13 @@ export class GalleriesService {
     if (!g0) throw new NotFoundException('Galerie introuvable');
     const g = await this.assertPublicAccess(g0.id, token);
 
-    return this.prisma.$transaction(
+    /**
+     * Une transaction sérialisable peut être annulée par Postgres quand deux
+     * clients confirment en même temps (code Prisma P2034). C'est le prix du
+     * verrou, et c'est exactement le cas qu'on veut couvrir : on réessaie une
+     * fois plutôt que de renvoyer une erreur incompréhensible au client.
+     */
+    const executer = () => this.prisma.$transaction(
       async (tx) => {
         const photos = await tx.photo.findMany({
           where: { id: { in: photoIds }, galleryId: g.id, unlocked: false },
@@ -345,5 +351,15 @@ export class GalleriesService {
       },
       { isolationLevel: 'Serializable' },
     );
+
+    try {
+      return await executer();
+    } catch (err) {
+      if ((err as { code?: string }).code === 'P2034') {
+        this.logger.warn(`Galerie ${g.id} : confirmation concurrente, nouvel essai`);
+        return executer();
+      }
+      throw err;
+    }
   }
 }
