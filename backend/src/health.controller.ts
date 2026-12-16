@@ -33,8 +33,14 @@ export class HealthController {
 
     const paypal = state(process.env.PAYPAL_CLIENT_ID);
     const paypalSecret = state(process.env.PAYPAL_CLIENT_SECRET);
-    const smtp = state(process.env.SMTP_HOST);
-    const smtpUser = state(process.env.SMTP_USER);
+    // L'hebergeur bloque le SMTP sortant : en production c'est l'API HTTP de
+    // Brevo qui fait foi, le SMTP ne sert qu'en developpement local.
+    const brevo = state(process.env.BREVO_API_KEY);
+    const expediteur = state(process.env.SMTP_FROM);
+    const smtp = brevo === 'configured'
+      ? (expediteur === 'configured' ? 'configured' : expediteur)
+      : state(process.env.SMTP_HOST);
+    const smtpUser = brevo === 'configured' ? 'configured' : state(process.env.SMTP_USER);
     const storage = process.env.R2_ENDPOINT ? 'r2' : 'minio';
 
     return {
@@ -44,6 +50,7 @@ export class HealthController {
       stripe: state(process.env.STRIPE_SECRET_KEY, (v) => v.startsWith('sk_')),
       smtp: smtp === 'configured' && smtpUser === 'configured' ? 'configured' : smtp === 'configured' ? smtpUser : smtp,
       storage,
+      email: brevo === 'configured' ? 'brevo-api' : 'smtp',
       mode: process.env.PAYPAL_MODE === 'live' ? 'live' : 'sandbox',
       time: new Date().toISOString(),
     };

@@ -19,6 +19,18 @@ export class EmailService implements OnModuleInit {
   private readonly logger = new Logger(EmailService.name);
   private transporter: nodemailer.Transporter;
 
+  /**
+   * Railway bloque les connexions SMTP sortantes (vérifié le 16/12/2026 : les
+   * ports 587 ET 465 expirent en « Connection timeout », quel que soit le
+   * fournisseur). Aucun serveur SMTP n'est donc joignable depuis la production.
+   * On envoie par l'API HTTP de Brevo, qui passe par le port 443 comme
+   * n'importe quelle requête web. Le SMTP reste branché pour le développement
+   * local, où il fonctionne très bien.
+   */
+  private get viaBrevo() {
+    return !!process.env.BREVO_API_KEY;
+  }
+
   constructor() {
     this.transporter = nodemailer.createTransport({
       host: process.env.SMTP_HOST,
@@ -31,8 +43,12 @@ export class EmailService implements OnModuleInit {
   }
 
   async onModuleInit() {
+    if (this.viaBrevo) {
+      this.logger.log(`Envoi des emails par l'API Brevo, expéditeur ${masque(this.fromAddress)}`);
+      return;
+    }
     if (!this.isConfigured()) {
-      this.logger.warn('SMTP non configuré — les emails ne seront pas envoyés. Renseignez SMTP_HOST et SMTP_USER dans .env');
+      this.logger.warn("Aucun envoi d'email configuré. En production, renseignez BREVO_API_KEY : le SMTP est bloqué par l'hébergeur.");
       return;
     }
     try {
@@ -43,12 +59,44 @@ export class EmailService implements OnModuleInit {
     }
   }
 
+  private get fromAddress() {
+    return process.env.SMTP_FROM ?? process.env.SMTP_USER ?? '';
+  }
+
+  /** Point de passage unique : c'est ici qu'on choisit le transport. */
+  private async envoyer(options: { to: string; subject: string; html: string }) {
+    if (!this.viaBrevo) {
+      await this.transporter.sendMail({ from: this.from, ...options });
+      return;
+    }
+    const reponse = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': process.env.BREVO_API_KEY!,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender: { name: 'Track.Art', email: this.fromAddress },
+        to: [{ email: options.to }],
+        subject: options.subject,
+        htmlContent: options.html,
+      }),
+    });
+    if (!reponse.ok) {
+      // Le corps d'erreur de Brevo dit précisément ce qui cloche (expéditeur
+      // non validé, clé révoquée, quota) : le perdre rendrait le dépannage aveugle.
+      const detail = await reponse.text().catch(() => '');
+      throw new Error(`Brevo a refusé l'envoi (${reponse.status}) ${detail.slice(0, 300)}`);
+    }
+  }
+
   private get from() {
     return `"Track.Art" <${process.env.SMTP_FROM ?? process.env.SMTP_USER}>`;
   }
 
   private isConfigured() {
-    return !!process.env.SMTP_HOST && !!process.env.SMTP_USER;
+    return this.viaBrevo || (!!process.env.SMTP_HOST && !!process.env.SMTP_USER);
   }
 
   async sendGalleryLink(to: string, galleryTitle: string, galleryUrl: string, studioName?: string) {
@@ -57,8 +105,7 @@ export class EmailService implements OnModuleInit {
       return;
     }
     try {
-      await this.transporter.sendMail({
-        from: this.from,
+      await this.envoyer({
         to,
         subject: `Votre galerie photo : ${galleryTitle}`,
         html: this.wrapTemplate(`
@@ -83,8 +130,7 @@ export class EmailService implements OnModuleInit {
     if (!this.isConfigured()) return;
     const days = Math.ceil((expiresAt.getTime() - Date.now()) / 86400000);
     try {
-      await this.transporter.sendMail({
-        from: this.from,
+      await this.envoyer({
         to,
         subject: `Votre galerie "${galleryTitle}" expire dans ${days} jour${days > 1 ? 's' : ''}`,
         html: this.wrapTemplate(`
@@ -107,8 +153,7 @@ export class EmailService implements OnModuleInit {
   async sendPaymentConfirmation(to: string, galleryTitle: string, galleryUrl: string, photoCount: number) {
     if (!this.isConfigured()) return;
     try {
-      await this.transporter.sendMail({
-        from: this.from,
+      await this.envoyer({
         to,
         subject: `Paiement confirmé — ${galleryTitle}`,
         html: this.wrapTemplate(`
