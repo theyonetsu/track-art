@@ -22,7 +22,8 @@ export type Gallery = {
 
 type Props = { gallery: Gallery; initialPhotos: Photo[]; paypalClientId: string; accessToken?: string; onRefresh?: () => Promise<void> | void };
 
-type PayPalSdk = { Buttons: (opts: Record<string, unknown>) => { render: (el: HTMLElement) => Promise<void> } };
+type PayPalButtonsInstance = { render: (el: HTMLElement) => Promise<void>; close?: () => void };
+type PayPalSdk = { Buttons: (opts: Record<string, unknown>) => PayPalButtonsInstance };
 
 function daysUntil(dateStr: string | null): number | null {
   if (!dateStr) return null;
@@ -543,11 +544,59 @@ function ConsentNotice({ t }: { t: Dict }) {
 }
 
 // ─── Boutons PayPal ───────────────────────────────────────────────────────────
+
+/**
+ * Le SDK PayPal ne supporte pas d'être chargé deux fois dans la même page.
+ *
+ * L'ancien nettoyage retirait le script et supprimait window.paypal au
+ * démontage du composant. À la réouverture du tiroir, un nouveau script était
+ * inséré, le navigateur le resservait depuis son cache et le réexécutait :
+ * window.paypal réapparaissait, mais render() restait en suspens pour
+ * toujours — ni succès ni erreur. Le client voyait un rectangle gris, et
+ * seul un rechargement complet de la page le débloquait.
+ *
+ * On charge donc le SDK une seule fois et on garde la promesse. Les ouvertures
+ * suivantes réutilisent l'instance au lieu de la recréer.
+ */
+let sdkPromesse: Promise<PayPalSdk> | null = null;
+let sdkCle = '';
+
+function chargerSdk(clientId: string, locale: string): Promise<PayPalSdk> {
+  const cle = `${clientId}|${locale}`;
+  const win = window as unknown as { paypal?: PayPalSdk };
+
+  // Changement de langue : on ne peut pas recharger le SDK, on garde l'instance
+  // en place plutôt que de casser le paiement pour une question de libellés.
+  if (sdkPromesse && sdkCle === cle) return sdkPromesse;
+  if (sdkPromesse && win.paypal) return sdkPromesse;
+
+  sdkCle = cle;
+  sdkPromesse = new Promise<PayPalSdk>((resolve, reject) => {
+    if (win.paypal) { resolve(win.paypal); return; }
+    const script = document.createElement('script');
+    // paylater : « payer en plusieurs fois », affiché par PayPal si le client y est éligible.
+    // applepay : nécessite HTTPS et un domaine enregistré chez PayPal.
+    script.src = `https://www.paypal.com/sdk/js?client-id=${clientId}&currency=EUR&locale=${locale}&enable-funding=paylater,applepay`;
+    script.async = true;
+    script.onerror = () => { sdkPromesse = null; reject(new Error('sdk')); };
+    script.onload = () => {
+      if (win.paypal) resolve(win.paypal);
+      // Script servi mais objet absent : bloqueur de publicité, extension de
+      // confidentialité ou réseau filtrant. Rejeter, au lieu de sortir en
+      // silence et de laisser l'écran figé sur « chargement ».
+      else { sdkPromesse = null; reject(new Error('bloque')); }
+    };
+    document.head.appendChild(script);
+  });
+  return sdkPromesse;
+}
+
 function PayPalButtons({ t, lang, paypalClientId, create, onDone }: { t: Dict; lang: Lang; paypalClientId: string; create: () => Promise<{ paypalOrderId: string; internalId: string }>; onDone: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const internalId = useRef<string | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'processing' | 'error'>('loading');
   const [msg, setMsg] = useState('');
+  const [essai, setEssai] = useState(0);
   // Les callbacks changent à chaque rendu du parent : on les garde dans des refs pour ne charger le SDK qu'une fois.
   const createRef = useRef(create);
   const doneRef = useRef(onDone);
@@ -555,74 +604,68 @@ function PayPalButtons({ t, lang, paypalClientId, create, onDone }: { t: Dict; l
 
   useEffect(() => {
     if (!paypalClientId || !ref.current) { setStatus('error'); setMsg(t.noPay); return; }
-    const script = document.createElement('script');
-    // paylater : « payer en plusieurs fois », affiché par PayPal si le client y est éligible.
-    // applepay : nécessite HTTPS et un domaine enregistré chez PayPal — actif une fois en ligne, ignoré en local.
-    script.src = `https://www.paypal.com/sdk/js?client-id=${paypalClientId}&currency=EUR&locale=${PAYPAL_LOCALE[lang]}&enable-funding=paylater,applepay`;
-    script.async = true;
-    script.onerror = () => { setStatus('error'); setMsg(t.ppLoad); };
-    script.onload = () => {
-      const win = window as unknown as { paypal?: PayPalSdk };
-      if (!win.paypal || !ref.current) return;
-      win.paypal.Buttons({
-        style: { layout: 'vertical', color: 'black', shape: 'rect', label: 'pay', height: 44 },
-        createOrder: async () => {
-          setStatus('processing');
-          try { const { paypalOrderId, internalId: id } = await createRef.current(); internalId.current = id; return paypalOrderId; }
-          catch (err) { setStatus('error'); setMsg(err instanceof Error ? err.message : 'Erreur'); throw err; }
-        },
-        onApprove: async (data: { orderID: string }) => {
-          try {
-            const res = await fetch(`${API}/payments/capture-order`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paypalOrderId: data.orderID, internalId: internalId.current }) });
-            if (!res.ok) throw new Error(await res.text());
-            doneRef.current();
-          } catch { setStatus('error'); setMsg(t.ppValid); }
-        },
-        onCancel: () => setStatus('ready'),
-        onError: () => { setStatus('error'); setMsg(t.ppErr); },
-      }).render(ref.current).then(() => setStatus('ready')).catch(() => { setStatus('error'); setMsg(t.ppBtn); });
-    };
-    document.head.appendChild(script);
-    return () => { if (document.head.contains(script)) document.head.removeChild(script); delete (window as unknown as { paypal?: PayPalSdk }).paypal; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paypalClientId, lang]);
+    let vivant = true;
+    let boutons: PayPalButtonsInstance | null = null;
+    setStatus('loading');
 
-  /**
-   * Le formulaire de carte de PayPal se déplie dans son iframe, qui grandit
-   * d'un coup de plusieurs centaines de pixels. Sans rien faire, il s'ouvre
-   * hors de l'écran et le client croit qu'il ne s'est rien passé. On suit la
-   * hauteur du conteneur et on amène le bas du formulaire dans le champ de
-   * vision dès qu'il grandit.
-   */
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    let hauteur = el.offsetHeight;
-    let minuteur: ReturnType<typeof setTimeout> | null = null;
-    const obs = new ResizeObserver(() => {
-      const nouvelle = el.offsetHeight;
-      if (nouvelle > hauteur + 80) {
-        // Le cadre PayPal grandit en plusieurs fois pendant qu'il se construit.
-        // On attend qu'il se stabilise, sinon on défile vers une position
-        // périmée une demi-seconde plus tard.
-        if (minuteur) clearTimeout(minuteur);
-        minuteur = setTimeout(() => {
-          // 'start' et non 'end' : on amène le HAUT du formulaire, pour que le
-          // client voie « Numéro de carte » en premier et non la fin de
-          // l'adresse de facturation.
-          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }, 350);
-      }
-      hauteur = nouvelle;
-    });
-    obs.observe(el);
-    return () => { obs.disconnect(); if (minuteur) clearTimeout(minuteur); };
-  }, []);
+    // Filet : sans délai, un SDK qui ne répond jamais laissait l'écran figé.
+    const expiration = setTimeout(() => {
+      if (vivant) { setStatus('error'); setMsg(t.ppLoad); }
+    }, 15000);
+
+    chargerSdk(paypalClientId, PAYPAL_LOCALE[lang])
+      .then((paypal) => {
+        if (!vivant || !ref.current) return;
+        const instance = paypal.Buttons({
+          style: { layout: 'vertical', color: 'black', shape: 'rect', label: 'pay', height: 44 },
+          createOrder: async () => {
+            setStatus('processing');
+            try { const { paypalOrderId, internalId: id } = await createRef.current(); internalId.current = id; return paypalOrderId; }
+            catch (err) { setStatus('error'); setMsg(err instanceof Error ? err.message : 'Erreur'); throw err; }
+          },
+          onApprove: async (data: { orderID: string }) => {
+            try {
+              const res = await fetch(`${API}/payments/capture-order`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paypalOrderId: data.orderID, internalId: internalId.current }) });
+              if (!res.ok) throw new Error(await res.text());
+              doneRef.current();
+            } catch { setStatus('error'); setMsg(t.ppValid); }
+          },
+          onCancel: () => setStatus('ready'),
+          onError: () => { setStatus('error'); setMsg(t.ppErr); },
+        });
+        boutons = instance;
+        return instance.render(ref.current).then(() => {
+          if (!vivant) return;
+          clearTimeout(expiration);
+          setStatus('ready');
+        });
+      })
+      .catch((err) => {
+        if (!vivant) return;
+        clearTimeout(expiration);
+        setStatus('error');
+        setMsg(err instanceof Error && err.message === 'bloque' ? t.ppBlocked : t.ppLoad);
+      });
+
+    return () => {
+      vivant = false;
+      clearTimeout(expiration);
+      // On ferme l'instance de boutons, PAS le SDK : le retirer de la page
+      // est précisément ce qui cassait la réouverture.
+      try { boutons?.close?.(); } catch { /* déjà démonté */ }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paypalClientId, lang, essai]);
 
   return (
     <div>
       {status === 'loading' && <div className="h-11 bg-sand-deep animate-pulse" />}
-      {status === 'error' && <div role="alert" className="text-terracotta text-sm text-center py-3">{msg}</div>}
+      {status === 'error' && (
+        <div role="alert" className="flex flex-col items-center gap-2 py-3">
+          <p className="text-terracotta text-sm text-center">{msg}</p>
+          <button type="button" onClick={() => setEssai((n) => n + 1)} className="tap label text-muted hover:text-terracotta transition-colors">{t.retry}</button>
+        </div>
+      )}
       {status === 'processing' && <div className="label text-muted text-center py-3">{t.processing}</div>}
       {/*
         Le conteneur ne doit JAMAIS être réduit pendant « processing » : c'est
