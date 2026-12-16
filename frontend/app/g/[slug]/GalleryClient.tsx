@@ -624,7 +624,14 @@ function PayPalButtons({ t, lang, paypalClientId, create, onDone }: { t: Dict; l
       {status === 'loading' && <div className="h-11 bg-sand-deep animate-pulse" />}
       {status === 'error' && <div role="alert" className="text-terracotta text-sm text-center py-3">{msg}</div>}
       {status === 'processing' && <div className="label text-muted text-center py-3">{t.processing}</div>}
-      <div ref={ref} className={status === 'loading' || status === 'processing' ? 'invisible h-0' : ''} />
+      {/*
+        Le conteneur ne doit JAMAIS être réduit pendant « processing » : c'est
+        lui qui héberge le formulaire de carte de PayPal. Avec invisible h-0, le
+        formulaire débordait d'un bloc de hauteur nulle — il s'affichait quand
+        même, mais sa hauteur réelle restait 0, donc rien ne pouvait détecter
+        qu'il s'était déplié ni amener le client dessus.
+      */}
+      <div ref={ref} className={status === 'loading' ? 'invisible h-0' : ''} />
       <p className="text-center text-xs text-muted mt-4">{t.secure}</p>
     </div>
   );
