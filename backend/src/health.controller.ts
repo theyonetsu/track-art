@@ -1,5 +1,6 @@
 import { Controller, Get } from '@nestjs/common';
 import { PrismaService } from './prisma/prisma.service';
+import { EmailService } from './email/email.service';
 
 /**
  * Valeurs qui « remplissent » une variable sans la configurer : gabarits laissés
@@ -20,7 +21,7 @@ function state(value: string | undefined, extra?: (v: string) => boolean) {
 /** Sonde de santé pour l'hébergeur (Railway, uptime monitors). */
 @Controller('health')
 export class HealthController {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private email: EmailService) {}
 
   @Get()
   async check() {
@@ -37,10 +38,15 @@ export class HealthController {
     // Brevo qui fait foi, le SMTP ne sert qu'en developpement local.
     const brevo = state(process.env.BREVO_API_KEY);
     const expediteur = state(process.env.SMTP_FROM);
-    const smtp = brevo === 'configured'
-      ? (expediteur === 'configured' ? 'configured' : expediteur)
-      : state(process.env.SMTP_HOST);
-    const smtpUser = brevo === 'configured' ? 'configured' : state(process.env.SMTP_USER);
+    // On rapporte ce qui marche vraiment, pas ce qui est renseigne : des
+    // variables SMTP completes mais injoignables affichaient « configured »
+    // alors qu'aucun e-mail ne pouvait partir.
+    const smtp = this.email.actif
+      ? (brevo === 'configured' && expediteur !== 'configured' ? expediteur : 'configured')
+      : brevo === 'configured'
+        ? brevo
+        : 'unreachable';
+    const smtpUser = 'configured';
     const storage = process.env.R2_ENDPOINT ? 'r2' : 'minio';
 
     return {
@@ -50,7 +56,7 @@ export class HealthController {
       stripe: state(process.env.STRIPE_SECRET_KEY, (v) => v.startsWith('sk_')),
       smtp: smtp === 'configured' && smtpUser === 'configured' ? 'configured' : smtp === 'configured' ? smtpUser : smtp,
       storage,
-      email: brevo === 'configured' ? 'brevo-api' : 'smtp',
+      email: brevo === 'configured' ? 'brevo-api' : this.email.actif ? 'smtp' : 'none',
       mode: process.env.PAYPAL_MODE === 'live' ? 'live' : 'sandbox',
       time: new Date().toISOString(),
     };

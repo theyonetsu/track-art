@@ -4,7 +4,7 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import AdminShell from "../../../components/AdminShell";
 import { Section, Field, Switch, Toast, usePolicy, LockedBadge } from "../../../components/ui";
-import { api, API, getToken, daysLeft, formatDate, euros } from "../../../lib/api";
+import { api, API, getToken, daysLeft, formatDate, euros, UPLOAD_API } from "../../../lib/api";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type Gallery = {
@@ -65,8 +65,13 @@ export default function AdminGalleryPage() {
   }
 
   // ─── Upload ────────────────────────────────────────────────────────────────
-  /** Un envoi = 20 fichiers max côté serveur : on découpe et on enchaîne les lots. */
+  /**
+   * Le serveur accepte 20 fichiers par envoi, mais le nombre ne suffit pas :
+   * 20 fichiers de reflex font 400 Mo dans une seule requête. On découpe donc
+   * aussi au poids, pour que chaque requête reste courte et reprenable.
+   */
   const CHUNK = 20;
+  const POIDS_MAX = 40 * 1024 * 1024;
 
   function uploadChunk(files: File[], onProgress: (fraction: number) => void) {
     return new Promise<void>((resolve, reject) => {
@@ -81,7 +86,7 @@ export default function AdminGalleryPage() {
         reject(new Error(m));
       };
       xhr.onerror = () => reject(new Error("Erreur réseau pendant l'envoi"));
-      xhr.open("POST", `${API}/photos/gallery/${id}/upload`);
+      xhr.open("POST", `${UPLOAD_API}/photos/gallery/${id}/upload`);
       xhr.setRequestHeader("Authorization", `Bearer ${getToken()}`);
       xhr.send(fd);
     });
@@ -95,7 +100,17 @@ export default function AdminGalleryPage() {
     setProgress(0);
 
     const lots: File[][] = [];
-    for (let i = 0; i < files.length; i += CHUNK) lots.push(files.slice(i, i + CHUNK));
+    let lot: File[] = [];
+    let poids = 0;
+    for (const f of files) {
+      // Un fichier seul plus lourd que la limite part quand même : c'est au
+      // serveur de le refuser, pas à nous de le bloquer silencieusement.
+      if (lot.length && (lot.length >= CHUNK || poids + f.size > POIDS_MAX)) {
+        lots.push(lot); lot = []; poids = 0;
+      }
+      lot.push(f); poids += f.size;
+    }
+    if (lot.length) lots.push(lot);
 
     let done = 0;
     try {

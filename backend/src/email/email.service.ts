@@ -20,6 +20,16 @@ export class EmailService implements OnModuleInit {
   private transporter: nodemailer.Transporter;
 
   /**
+   * Vrai seulement si une connexion SMTP a RÉELLEMENT abouti au démarrage.
+   *
+   * Se contenter de « SMTP_HOST et SMTP_USER sont renseignés » était faux : en
+   * production ils le sont (smtp.gmail.com), mais l'hébergeur bloque le port et
+   * aucune connexion n'aboutit jamais. L'interface croyait donc l'envoi
+   * possible et proposait un bouton condamné à échouer.
+   */
+  private smtpOperationnel = false;
+
+  /**
    * Railway bloque les connexions SMTP sortantes (vérifié le 16/12/2026 : les
    * ports 587 ET 465 expirent en « Connection timeout », quel que soit le
    * fournisseur). Aucun serveur SMTP n'est donc joignable depuis la production.
@@ -47,15 +57,20 @@ export class EmailService implements OnModuleInit {
       this.logger.log(`Envoi des emails par l'API Brevo, expéditeur ${masque(this.fromAddress)}`);
       return;
     }
-    if (!this.isConfigured()) {
-      this.logger.warn("Aucun envoi d'email configuré. En production, renseignez BREVO_API_KEY : le SMTP est bloqué par l'hébergeur.");
+    if (!process.env.SMTP_HOST || !process.env.SMTP_USER) {
+      this.logger.warn("Aucun envoi d'email configuré. En production, renseignez BREVO_API_KEY : le SMTP sortant est bloqué par l'hébergeur.");
       return;
     }
     try {
       await this.transporter.verify();
+      this.smtpOperationnel = true;
       this.logger.log(`SMTP connecté : ${process.env.SMTP_HOST}:${process.env.SMTP_PORT}`);
     } catch (err) {
-      this.logger.error(`Impossible de se connecter au serveur SMTP : ${err.message}`);
+      this.smtpOperationnel = false;
+      this.logger.error(
+        `Impossible de se connecter au serveur SMTP : ${err.message}. ` +
+          `Aucun email ne partira. Sur un hébergeur qui bloque le SMTP sortant, utilisez BREVO_API_KEY.`,
+      );
     }
   }
 
@@ -106,7 +121,7 @@ export class EmailService implements OnModuleInit {
    * silencieux présenté comme un succès.
    */
   get actif() {
-    return this.viaBrevo || (!!process.env.SMTP_HOST && !!process.env.SMTP_USER);
+    return this.viaBrevo || this.smtpOperationnel;
   }
 
   async sendGalleryLink(to: string, galleryTitle: string, galleryUrl: string, studioName?: string): Promise<boolean> {

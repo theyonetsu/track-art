@@ -2,6 +2,22 @@
 
 export const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
 
+/**
+ * Base utilisée pour l'envoi de photos, et pour elle seule.
+ *
+ * Les appels ordinaires passent par le proxy de Next (/api/*), ce qui évite
+ * tout CORS. Mais ce proxy retamponne le corps de la requête : mesuré en
+ * production le 16/12/2026, un JPEG de 20 Mo met 31 s et finit en 500, alors
+ * que le même fichier envoyé directement au backend passe en 4,8 s. Un
+ * photographe qui dépose des fichiers de reflex touchait donc le mur à tous
+ * les coups.
+ *
+ * On adresse donc le backend en direct pour les envois. Son CORS autorise déjà
+ * l'origine du site (APP_URL). Sans la variable, on retombe sur le proxy :
+ * c'est le cas du développement local, où les tailles sont modestes.
+ */
+export const UPLOAD_API = process.env.NEXT_PUBLIC_DIRECT_API_URL || API;
+
 export function getToken() {
   try { return localStorage.getItem("token") ?? ""; } catch { return ""; }
 }
