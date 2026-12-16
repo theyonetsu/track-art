@@ -20,6 +20,8 @@ Les défauts **non corrigés** restent décrits plus bas, dans « Défauts rési
 | L12 | P2 | Le dépôt doit pouvoir se vérifier tout seul | Zéro test, aucune intégration continue, pas de script `test` | `find` sur `*.spec.ts` / `*.test.ts` : aucun résultat ; `.github/` absent | Jest + ts-jest, 50 tests unitaires sur les règles d'argent et de cloisonnement ; double de `bcrypt` pour rester indépendant du binaire natif ; CI GitHub Actions (types, compilation, lint, tests, recherche de secrets suivis par git) | `backend/jest.config.js`, `backend/test/bcrypt-mock.js`, 5 fichiers `*.spec.ts`, `.github/workflows/ci.yml` | `npm test` | 5 suites, 50 tests, verts en 2,9 s | Aucun test d'intégration avec base réelle ni test de bout en bout | Ajouter un test d'intégration sur un Postgres jetable |
 | L13 | P3 | Le lint ne doit signaler que de vraies erreurs | 21 erreurs eslint, dont des apostrophes non échappées et un import mort | `npx eslint .` | Import `API` retiré, expression ternaire inutilisée remplacée par un `if`, apostrophes typographiques, deux règles du compilateur React 19 passées en avertissement avec justification écrite | `frontend/app/admin/gallery/[id]/page.tsx`, `g/[slug]/GalleryClient.tsx`, `page.tsx`, `eslint.config.mjs` | `npx eslint .` | 0 erreur, 14 avertissements documentés | Les avertissements signalent un rendu supplémentaire, pas un bug | Les reprendre si le compilateur React devient bloquant |
 | L14 | P2 | La compilation doit produire un chemin de sortie déterministe | La présence de `prisma/seed.ts` faisait remonter le `rootDir` déduit par `tsc` : `dist/src/main.js` en local, `dist/main.js` dans l'image ; `start:prod` visait un fichier inexistant localement, et les tests ajoutés partaient dans l'image de production | `rm -rf dist && npx nest build` : sortie dans `dist/src/`, et `find dist -name '*.spec.*'` remontait les tests compilés | `tsconfig.build.json` fixe `rootDir: "./src"`, limite la compilation à `src/**/*` et exclut `test` et `**/*.spec.ts` ; le `Dockerfile` le copie | `backend/tsconfig.build.json`, `backend/Dockerfile` | `rm -rf dist && npx nest build` | `dist/main.js` présent, aucun `*.spec.js` dans `dist` | Un ancien commit peut encore contenir un `dist/` suivi par git | Vérifier `git ls-files backend/dist` |
+| L15 | P1 | Un mot de passe ne doit pas pouvoir être essayé en boucle | Aucune limitation de débit : le mot de passe d'une galerie (4 caractères suffisent) et celui d'un compte s'essayaient sans compteur, et le code à six chiffres de la 2FA se devinait par force brute | Lecture du code : ni `@nestjs/throttler` ni compteur d'échecs sur `POST /galleries/:slug/access` ni sur `POST /auth/login` | `ThrottlerGuard` global (50 / 10 s, 300 / min) et plafonds serrés par route sur l'accès galerie, la connexion, le changement de mot de passe, les codes 2FA et l'inscription | `backend/src/app.module.ts`, `auth/auth.controller.ts`, `galleries/galleries.controller.ts`, `package.json` | `app.module.spec.ts` (montage complet du module) | 51 tests verts, application montée avec le guard | Le compteur est en mémoire : il se remet à zéro au redémarrage et ne se partage pas entre plusieurs instances | Passer le compteur sur Redis le jour où la production tourne à plus d'une instance |
+| L16 | P2 | La sonde publique ne doit rien révéler de l'installation | `/health` publiait sans jeton l'état de PayPal, Stripe, du courrier, du stockage et le mode `live`/`sandbox` | Appel anonyme de `/health` en production | `/health` réduit à `{ status, time }` ; diagnostic complet déplacé sous `/health/detail`, derrière `JwtAuthGuard` + `SuperAdminGuard` | `backend/src/health.controller.ts` | `npx tsc --noEmit`, recherche d'appels à `/health` dans le frontend (aucun) | Sonde publique muette, détail réservé au super-administrateur | La sonde de l'hébergeur doit continuer de viser `/health` (inchangé) | Vérifier le réglage de healthcheck côté hébergeur après déploiement |
 
 ## Inventaire de référence (phase 02 du mandat)
 
@@ -109,9 +111,17 @@ accepte un mot de passe de 4 caractères (`galleries.service.ts:147`) sans
 compteur d'échecs : 10 000 combinaisons, et le jeton obtenu vaut 14 jours.
 `POST /auth/login` n'est pas davantage protégé.
 
-Correctif : `@nestjs/throttler` global, plus une limite spécifique sur
-`access` et `login`. Porter le minimum du mot de passe de galerie à 6
-caractères.
+**Corrigé en partie (lot L15).** `@nestjs/throttler` est posé en guard global
+(50 requêtes / 10 s, 300 / min) avec des plafonds serrés route par route :
+10 essais par minute et 40 par quart d'heure sur `POST /galleries/:slug/access`,
+`POST /auth/login` et `POST /auth/change-password` ; 8 par minute sur les codes
+de double authentification ; 3 par minute sur l'inscription. Les images ne sont
+pas concernées : elles sont servies par des URL signées, directement par le
+stockage, sans passer par l'API.
+
+Reste à faire : porter le minimum du mot de passe de galerie de 4 à 6 caractères
+(change l'interface de création, donc à faire en même temps qu'un passage sur
+le formulaire), et poser `helmet`.
 
 ## 5. Changer le mot de passe d'une galerie ne ferme pas les accès en cours
 
@@ -194,8 +204,11 @@ Reste à faire : s'assurer qu'aucun `dist/` n'est suivi par git (il est bien dan
 service et celui de la base. Pratique pour la supervision, mais renseigne aussi
 un attaquant sur le moment opportun.
 
-Correctif : garder la sonde publique minimale (`{status}`) et réserver le détail
-à un appel authentifié.
+**Corrigé (lot L16).** `/health` ne renvoie plus que `{ status, time }` — ce
+dont une sonde de disponibilité a besoin, et rien de plus. Tout le diagnostic
+(PayPal, Stripe, courrier, stockage, mode `live`/`sandbox`) est passé sous
+`/health/detail`, derrière `JwtAuthGuard` + `SuperAdminGuard`. Aucune page du
+frontend n'appelait `/health` : rien à adapter côté client.
 
 ---
 

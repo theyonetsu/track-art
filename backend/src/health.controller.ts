@@ -1,4 +1,6 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, UseGuards } from '@nestjs/common';
+import { JwtAuthGuard } from './auth/jwt.guard';
+import { SuperAdminGuard } from './auth/roles.guard';
 import { PrismaService } from './prisma/prisma.service';
 import { EmailService } from './email/email.service';
 
@@ -18,13 +20,37 @@ function state(value: string | undefined, extra?: (v: string) => boolean) {
   return 'configured';
 }
 
-/** Sonde de santé pour l'hébergeur (Railway, uptime monitors). */
+/**
+ * Sonde de santé.
+ *
+ * `/health` est forcément public : l'hébergeur et les sondes de disponibilité
+ * l'interrogent sans jeton. Il ne doit donc rien révéler de l'installation —
+ * l'ancienne version publiait à qui voulait l'état de PayPal, de Stripe, du
+ * stockage, du courrier et le mode (`live` ou `sandbox`), c'est-à-dire une
+ * carte des points faibles de la plateforme.
+ *
+ * Le détail passe sous `/health/detail`, réservé au super-administrateur.
+ */
 @Controller('health')
 export class HealthController {
   constructor(private prisma: PrismaService, private email: EmailService) {}
 
+  /** Public, volontairement muet : juste de quoi dire « ça répond ». */
   @Get()
   async check() {
+    let db = 'ok';
+    try {
+      await this.prisma.$queryRaw`SELECT 1`;
+    } catch {
+      db = 'error';
+    }
+    return { status: db === 'ok' ? 'ok' : 'degraded', time: new Date().toISOString() };
+  }
+
+  /** Diagnostic complet, réservé à l'administration de la plateforme. */
+  @Get('detail')
+  @UseGuards(JwtAuthGuard, SuperAdminGuard)
+  async detail() {
     let db = 'ok';
     try {
       await this.prisma.$queryRaw`SELECT 1`;
