@@ -598,15 +598,25 @@ function PayPalButtons({ t, lang, paypalClientId, create, onDone }: { t: Dict; l
     const el = ref.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     let hauteur = el.offsetHeight;
+    let minuteur: ReturnType<typeof setTimeout> | null = null;
     const obs = new ResizeObserver(() => {
       const nouvelle = el.offsetHeight;
-      if (nouvelle > hauteur + 40) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      if (nouvelle > hauteur + 80) {
+        // Le cadre PayPal grandit en plusieurs fois pendant qu'il se construit.
+        // On attend qu'il se stabilise, sinon on défile vers une position
+        // périmée une demi-seconde plus tard.
+        if (minuteur) clearTimeout(minuteur);
+        minuteur = setTimeout(() => {
+          // 'start' et non 'end' : on amène le HAUT du formulaire, pour que le
+          // client voie « Numéro de carte » en premier et non la fin de
+          // l'adresse de facturation.
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 350);
       }
       hauteur = nouvelle;
     });
     obs.observe(el);
-    return () => obs.disconnect();
+    return () => { obs.disconnect(); if (minuteur) clearTimeout(minuteur); };
   }, []);
 
   return (
