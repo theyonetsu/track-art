@@ -6,6 +6,8 @@ export type Policy = {
   defaults: { includedPhotos: number; extraPhotoPrice: number; allPhotosPrice: number | null; extensionPrice: number; extensionDays: number; expiryDays: number };
   rights: { allowPricing: boolean; allowExpiry: boolean; allowAllPhotos: boolean; priceMin: number; priceMax: number; maxExpiryDays: number };
   commissionRate: number;
+  /** false quand la plateforme n'a aucun moyen d'envoyer des emails. */
+  emailEnabled: boolean;
 };
 
 /** Ce que la plateforme autorise le photographe à régler (null tant que non chargé). */

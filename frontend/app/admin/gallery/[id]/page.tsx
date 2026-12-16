@@ -162,6 +162,8 @@ export default function AdminGalleryPage() {
   const lockPrice = !!policy && !policy.rights.allowPricing;
   const lockDays = !!policy && !policy.rights.allowExpiry;
   const noAllPhotos = !!policy && !policy.rights.allowAllPhotos;
+  // Mieux vaut un bouton grisé qui s'explique qu'un bouton qui échoue.
+  const noEmail = !!policy && !policy.emailEnabled;
   const editablePricing = [
     "maxSelection",
     ...(lockPrice ? [] : ["extraPhotoPrice", "extensionPrice"]),
@@ -222,7 +224,12 @@ export default function AdminGalleryPage() {
             </Field>
             <div className="flex gap-3">
               <button onClick={() => save(["title", "clientName", "eventDate", "message", "clientEmail", "clientPhone", "languages"])} disabled={saving} className="btn btn-primary">Enregistrer</button>
-              <button onClick={() => act("send-link", undefined, `Lien envoyé à ${g.clientEmail}`)} disabled={!g.clientEmail} className="btn btn-ghost" title={!g.clientEmail ? "Renseignez un email client" : ""}>Envoyer le lien par email</button>
+              <button
+                onClick={() => act("send-link", undefined, `Lien envoyé à ${g.clientEmail}`)}
+                disabled={!g.clientEmail || noEmail}
+                className="btn btn-ghost"
+                title={noEmail ? "L'envoi d'emails n'est pas activé : copiez le lien et transmettez-le vous-même" : !g.clientEmail ? "Renseignez un email client" : ""}
+              >Envoyer le lien par email</button>
             </div>
           </Section>
 

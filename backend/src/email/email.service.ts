@@ -96,13 +96,23 @@ export class EmailService implements OnModuleInit {
   }
 
   private isConfigured() {
+    return this.actif;
+  }
+
+  /**
+   * Public, parce que les appelants doivent pouvoir le savoir AVANT d'agir.
+   * Sans ça, sendLink répondait « { sent: true } » alors que rien n'était parti
+   * et l'interface affichait « Lien envoyé » : le pire des cas, un échec
+   * silencieux présenté comme un succès.
+   */
+  get actif() {
     return this.viaBrevo || (!!process.env.SMTP_HOST && !!process.env.SMTP_USER);
   }
 
-  async sendGalleryLink(to: string, galleryTitle: string, galleryUrl: string, studioName?: string) {
+  async sendGalleryLink(to: string, galleryTitle: string, galleryUrl: string, studioName?: string): Promise<boolean> {
     if (!this.isConfigured()) {
-      this.logger.warn('SMTP non configuré — email non envoyé');
-      return;
+      this.logger.warn("Envoi d'email non configuré — lien de galerie non envoyé");
+      return false;
     }
     try {
       await this.envoyer({
@@ -121,13 +131,15 @@ export class EmailService implements OnModuleInit {
         `),
       });
       this.logger.log(`Lien galerie envoyé à ${masque(to)}`);
+      return true;
     } catch (err) {
       this.logger.error(`Échec envoi email à ${masque(to)} : ${err.message}`);
+      return false;
     }
   }
 
-  async sendGalleryExpiryWarning(to: string, galleryTitle: string, expiresAt: Date, galleryUrl: string) {
-    if (!this.isConfigured()) return;
+  async sendGalleryExpiryWarning(to: string, galleryTitle: string, expiresAt: Date, galleryUrl: string): Promise<boolean> {
+    if (!this.isConfigured()) return false;
     const days = Math.ceil((expiresAt.getTime() - Date.now()) / 86400000);
     try {
       await this.envoyer({
@@ -145,13 +157,15 @@ export class EmailService implements OnModuleInit {
         `),
       });
       this.logger.log(`Avertissement expiration envoyé à ${masque(to)}`);
+      return true;
     } catch (err) {
       this.logger.error(`Échec envoi expiration à ${masque(to)} : ${err.message}`);
+      return false;
     }
   }
 
-  async sendPaymentConfirmation(to: string, galleryTitle: string, galleryUrl: string, photoCount: number) {
-    if (!this.isConfigured()) return;
+  async sendPaymentConfirmation(to: string, galleryTitle: string, galleryUrl: string, photoCount: number): Promise<boolean> {
+    if (!this.isConfigured()) return false;
     try {
       await this.envoyer({
         to,
@@ -167,8 +181,10 @@ export class EmailService implements OnModuleInit {
         `),
       });
       this.logger.log(`Confirmation paiement envoyée à ${masque(to)}`);
+      return true;
     } catch (err) {
       this.logger.error(`Échec envoi confirmation à ${masque(to)} : ${err.message}`);
+      return false;
     }
   }
 

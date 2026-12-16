@@ -152,8 +152,13 @@ export class GalleriesService {
   async sendLink(id: string, actor: Actor) {
     const g = await this.findOwned(id, actor);
     if (!g.clientEmail) throw new BadRequestException('Aucun email client configuré sur cette galerie');
+    // Refuser franchement plutôt que de répondre « envoyé » sans rien envoyer.
+    if (!this.email.actif) {
+      throw new BadRequestException("L'envoi d'emails n'est pas activé sur cette plateforme. Utilisez « Copier le lien » et transmettez-le vous-même.");
+    }
     const user = await this.prisma.user.findUnique({ where: { id: actor.sub } });
-    await this.email.sendGalleryLink(g.clientEmail, g.title, this.url(g.slug), user?.studioName ?? user?.name ?? undefined);
+    const envoye = await this.email.sendGalleryLink(g.clientEmail, g.title, this.url(g.slug), user?.studioName ?? user?.name ?? undefined);
+    if (!envoye) throw new BadRequestException("L'email n'a pas pu être envoyé. Utilisez « Copier le lien » en attendant.");
     return { sent: true };
   }
 

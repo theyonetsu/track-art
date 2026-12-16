@@ -156,12 +156,31 @@ export class PaymentsService {
    * Applique un paiement confirmé (quel que soit le prestataire) :
    * marque le paiement payé puis déverrouille / prolonge selon son type.
    */
+  /**
+   * Confirmation au client après un paiement abouti. Le code existait mais
+   * n'était appelé nulle part : personne n'a jamais reçu de confirmation de
+   * Track.Art, seulement le reçu de PayPal. Volontairement sans await bloquant
+   * le résultat du paiement : un envoi raté ne doit jamais faire échouer un
+   * déblocage de photos déjà payées.
+   */
+  private async confirmerAuClient(galleryId: string, nbPhotos: number) {
+    if (!this.email.actif) return;
+    try {
+      const g = await this.prisma.gallery.findUnique({ where: { id: galleryId } });
+      if (!g?.clientEmail) return;
+      await this.email.sendPaymentConfirmation(g.clientEmail, g.title, `${process.env.APP_URL}/g/${g.slug}`, nbPhotos);
+    } catch (err) {
+      this.logger.error(`Confirmation de paiement non envoyée : ${(err as Error).message}`);
+    }
+  }
+
   private async applyPayment(payment: { id: string; type: string; galleryId: string; amount: number; photoIds: string[] }) {
     await this.prisma.payment.update({ where: { id: payment.id }, data: { status: 'completed' } });
 
     if (payment.type === 'BuyAllPhotos') {
       const r = await this.prisma.photo.updateMany({ where: { galleryId: payment.galleryId, unlocked: false }, data: { unlocked: true, paid: true } });
       this.logger.log(`Paiement ${payment.id} — toutes les photos déverrouillées (${r.count})`);
+      await this.confirmerAuClient(payment.galleryId, r.count);
       return { success: true, all: true, count: r.count };
     }
 
@@ -173,6 +192,7 @@ export class PaymentsService {
       await this.prisma.extension.create({ data: { galleryId: g.id, days: settings.extensionDays, amount: payment.amount } });
       await this.prisma.gallery.update({ where: { id: g.id }, data: { expiresAt } });
       this.logger.log(`Galerie ${g.id} prolongée de ${settings.extensionDays} jours`);
+      await this.confirmerAuClient(payment.galleryId, 0);
       return { success: true, extended: true, expiresAt };
     }
 
@@ -188,6 +208,7 @@ export class PaymentsService {
     await this.prisma.photo.updateMany({ where: { id: { in: payment.photoIds }, unlocked: false }, data: { unlocked: true, paid: true } });
 
     this.logger.log(`Paiement ${payment.id} — ${payment.photoIds.length} photos déverrouillées`);
+    await this.confirmerAuClient(payment.galleryId, payment.photoIds.length);
     return { success: true, photoIds: payment.photoIds };
   }
 

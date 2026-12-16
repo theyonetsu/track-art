@@ -1,5 +1,6 @@
 import { Injectable, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { EmailService } from '../email/email.service';
 
 /** Champs entiers positifs modifiables par le super-admin */
 const INT_FIELDS = ['includedPhotos', 'extraPhotoPrice', 'extensionPrice', 'extensionDays', 'expiryDays', 'priceMin', 'priceMax', 'maxExpiryDays'] as const;
@@ -9,7 +10,7 @@ export type Policy = Awaited<ReturnType<SettingsService['policy']>>;
 
 @Injectable()
 export class SettingsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private email: EmailService) {}
 
   async get() {
     let s = await this.prisma.settings.findFirst();
@@ -41,6 +42,9 @@ export class SettingsService {
         maxExpiryDays: s.maxExpiryDays,
       },
       commissionRate: s.commissionRate,
+      // Permet à l'espace photographe de désactiver « Envoyer par email »
+      // plutôt que d'offrir un bouton qui échouera.
+      emailEnabled: this.email.actif,
     };
   }
 

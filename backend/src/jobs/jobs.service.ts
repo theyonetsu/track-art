@@ -42,14 +42,25 @@ export class JobsService {
       },
     });
 
-    for (const g of expiringSoon) {
-      const url = `${process.env.APP_URL}/g/${g.slug}`;
-      await this.email.sendGalleryExpiryWarning(g.clientEmail!, g.title, g.expiresAt!, url);
+    if (!expiringSoon.length) return;
+
+    // Sans envoi configuré, cette tâche ne faisait rien tout en journalisant
+    // « Avertissements expiration envoyés ». Le photographe doit savoir que
+    // c'est à lui de prévenir, pas croire que c'est fait.
+    if (!this.email.actif) {
+      this.logger.warn(
+        `${expiringSoon.length} galerie(s) expirent sous 3 jours, mais l'envoi d'emails n'est pas activé : ` +
+          `aucun client n'a été prévenu. Le bandeau de l'espace photographe les signale.`,
+      );
+      return;
     }
 
-    if (expiringSoon.length) {
-      this.logger.log(`Avertissements expiration envoyés : ${expiringSoon.length} galerie(s)`);
+    let envoyes = 0;
+    for (const g of expiringSoon) {
+      const url = `${process.env.APP_URL}/g/${g.slug}`;
+      if (await this.email.sendGalleryExpiryWarning(g.clientEmail!, g.title, g.expiresAt!, url)) envoyes++;
     }
+    this.logger.log(`Avertissements expiration : ${envoyes}/${expiringSoon.length} envoyé(s)`);
   }
 
   /** 03:00 — delete galleries past their expiry date. */

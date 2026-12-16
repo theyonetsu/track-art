@@ -3,7 +3,7 @@ import { useEffect, useState, useCallback, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import AdminShell from "../../components/AdminShell";
-import { Field, Toast } from "../../components/ui";
+import { Field, Toast, usePolicy } from "../../components/ui";
 import { api, daysLeft, formatDate } from "../../lib/api";
 
 type Gallery = {
@@ -24,6 +24,7 @@ function Dashboard() {
   const [copied, setCopied] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const policy = usePolicy();
 
   const load = useCallback(async () => {
     const [g, m] = await Promise.all([api<Gallery[]>("/galleries"), api<Me>("/me")]);
@@ -43,6 +44,14 @@ function Dashboard() {
 
   function copy(g: Gallery) { navigator.clipboard.writeText(`${window.location.origin}/g/${g.slug}`); setCopied(g.id); setTimeout(() => setCopied(null), 1800); }
 
+  // Sans envoi d'emails configuré, le rappel automatique au client ne part
+  // jamais. C'est donc au photographe de prévenir, et il faut qu'il le voie.
+  const expirentBientot = (galleries ?? []).filter((g) => {
+    if (g.isArchived || !g.expiresAt) return false;
+    const j = daysLeft(g.expiresAt);
+    return j !== null && j >= 0 && j <= 3;
+  });
+
   const visible = (galleries ?? []).filter((g) => showArchived ? g.isArchived : !g.isArchived);
   const archivedCount = (galleries ?? []).filter((g) => g.isArchived).length;
 
@@ -56,7 +65,7 @@ function Dashboard() {
             <Field label="Client"><input className="input" placeholder="Léa Martin" value={form.clientName} onChange={(e) => setForm({ ...form, clientName: e.target.value })} /></Field>
             <Field label="Date de séance"><input type="date" className="input num" value={form.eventDate} onChange={(e) => setForm({ ...form, eventDate: e.target.value })} /></Field>
           </div>
-          <Field label="Email du client" hint="Pour envoyer le lien en un clic."><input type="email" className="input" placeholder="client@email.com" value={form.clientEmail} onChange={(e) => setForm({ ...form, clientEmail: e.target.value })} /></Field>
+          <Field label="Email du client" hint="Facultatif. Sert à identifier le client ; le lien se transmet avec « Copier le lien »."><input type="email" className="input" placeholder="client@email.com" value={form.clientEmail} onChange={(e) => setForm({ ...form, clientEmail: e.target.value })} /></Field>
           <Field label="Photos incluses dans le forfait" hint={form.maxSelection === 0 ? "0 = vente à l’unité : chaque photo est payante." : `Nombre libre. Votre valeur par défaut : ${me?.defaultIncluded ?? 30}. Mettez 0 pour vendre à l’unité.`}>
             <input type="number" min={0} className="input num" value={form.maxSelection} onChange={(e) => setForm({ ...form, maxSelection: Number(e.target.value) })} required />
           </Field>
@@ -65,6 +74,41 @@ function Dashboard() {
         </form>
 
         <section className="flex flex-col gap-5">
+          {policy && !policy.emailEnabled && expirentBientot.length > 0 && !showArchived && (
+            <div className="card p-6 flex flex-col gap-3 border-l-4 border-l-terracotta">
+              <div className="flex flex-col gap-1">
+                <p className="eyebrow">À prévenir</p>
+                <h3 className="font-serif text-2xl">
+                  {expirentBientot.length === 1 ? "Une galerie expire bientôt" : `${expirentBientot.length} galeries expirent bientôt`}
+                </h3>
+                <p className="help">
+                  L’envoi automatique d’emails n’est pas activé : prévenez vos clients vous-même pour
+                  qu’ils téléchargent leurs photos avant la suppression définitive.
+                </p>
+              </div>
+              <ul className="flex flex-col gap-2">
+                {expirentBientot.map((g) => {
+                  const j = daysLeft(g.expiresAt)!;
+                  return (
+                    <li key={g.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-2">
+                      <span className="text-sm">
+                        <Link href={`/admin/gallery/${g.id}`} className="link-underline text-ink">{g.title}</Link>
+                        {g.clientName && <span className="text-muted"> · {g.clientName}</span>}
+                      </span>
+                      <span className="flex items-center gap-4">
+                        <span className="meta text-terracotta">
+                          {j === 0 ? "expire aujourd’hui" : j === 1 ? "expire demain" : `expire dans ${j} jours`}
+                        </span>
+                        <button onClick={() => copy(g)} className="tap label text-muted hover:text-terracotta transition-colors">
+                          {copied === g.id ? "Lien copié" : "Copier le lien"}
+                        </button>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
           <div className="flex items-center justify-between border-b border-line pb-4">
             <h2 className="font-serif text-3xl">{showArchived ? "Archivées" : "En cours"}</h2>
             <div className="flex items-center gap-5">
