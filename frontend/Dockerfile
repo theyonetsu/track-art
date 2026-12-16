@@ -16,6 +16,12 @@ ARG NEXT_PUBLIC_API_URL
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 ARG API_URL
 ENV API_URL=$API_URL
+# Adresse publique du backend, utilisee uniquement pour l'envoi de photos :
+# le proxy de Next etouffe sur les gros fichiers. NEXT_PUBLIC_* etant fige
+# dans le bundle a la compilation, l'oublier ici la rendrait inoperante, et
+# les envois retomberaient silencieusement sur le proxy defaillant.
+ARG NEXT_PUBLIC_DIRECT_API_URL
+ENV NEXT_PUBLIC_DIRECT_API_URL=$NEXT_PUBLIC_DIRECT_API_URL
 
 RUN npm run build
 
