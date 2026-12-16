@@ -32,7 +32,7 @@ export default function Home() {
             Vos photos, livrées <em className="italic">avec élégance.</em><br />Vos ventes, encaissées sans effort.
           </h1>
           <p className="text-lg leading-relaxed text-ink-soft max-w-md">
-            Track.Art transforme chaque séance en galerie privée : votre client sélectionne ses photos incluses, ajoute les autres à l'unité et télécharge ses fichiers HD. Vous, vous n'avez plus qu'à photographier.
+            Track.Art transforme chaque séance en galerie privée : votre client sélectionne ses photos incluses, ajoute les autres à l’unité et télécharge ses fichiers HD. Vous, vous n’avez plus qu’à photographier.
           </p>
           <div className="flex flex-wrap items-center gap-6 pt-2">
             <Link href="/inscription" className="btn btn-accent">Créer ma galerie</Link>
@@ -48,7 +48,7 @@ export default function Home() {
       {/* Avis */}
       <Reveal className="px-6 md:px-20 flex flex-col gap-5">
         <div className="flex flex-wrap items-baseline justify-between gap-3">
-          <p className="eyebrow">Ils l'utilisent au quotidien</p>
+          <p className="eyebrow">Ils l’utilisent au quotidien</p>
           <p className="meta">Photographes mariage, famille, studio et corporate</p>
         </div>
       </Reveal>
@@ -89,9 +89,9 @@ export default function Home() {
       <section id="exemples" className="px-6 md:px-20 py-24 md:py-32 grid grid-cols-1 lg:grid-cols-2 gap-16 items-center scroll-mt-24">
         <Reveal className="flex flex-col gap-6 order-2 lg:order-1">
           <p className="eyebrow">Côté client</p>
-          <h2 className="font-serif text-4xl md:text-5xl leading-tight">Une galerie qui donne envie d'acheter.</h2>
+          <h2 className="font-serif text-4xl md:text-5xl leading-tight">Une galerie qui donne envie d’acheter.</h2>
           <p className="text-lg leading-relaxed text-ink-soft max-w-md">
-            Ouverture par un simple lien, sélection d'un geste, compteur toujours visible, paiement en deux écrans. Vos clients y passent une soirée, pas une semaine.
+            Ouverture par un simple lien, sélection d’un geste, compteur toujours visible, paiement en deux écrans. Vos clients y passent une soirée, pas une semaine.
           </p>
           <ul className="flex flex-col gap-3 text-base text-ink-soft">
             {["Forfait inclus puis photos supplémentaires à l'unité", "Compteur d'expiration visible en permanence", "Téléchargement HD immédiat après confirmation", "Prolongation en un clic si le client manque de temps"].map((t) => (

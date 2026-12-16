@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  // Deux objectifs :
+  //  - les tests ne partent pas dans l'image de production ;
+  //  - la sortie tombe toujours dans dist/main.js, quelle que soit la présence
+  //    de prisma/seed.ts. Avant, tsc déduisait la racine des fichiers trouvés :
+  //    dist/src/main.js en local, dist/main.js dans l'image, et `start:prod`
+  //    visait un chemin qui n'existait pas localement.
+  "compilerOptions": { "rootDir": "./src" },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist", "test", "**/*.spec.ts"]
+}

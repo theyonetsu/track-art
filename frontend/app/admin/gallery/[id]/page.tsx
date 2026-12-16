@@ -4,7 +4,7 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import AdminShell from "../../../components/AdminShell";
 import { Section, Field, Switch, Toast, usePolicy, LockedBadge } from "../../../components/ui";
-import { api, API, getToken, daysLeft, formatDate, euros, UPLOAD_API } from "../../../lib/api";
+import { api, getToken, daysLeft, formatDate, euros, UPLOAD_API } from "../../../lib/api";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type Gallery = {
@@ -377,7 +377,7 @@ export default function AdminGalleryPage() {
                 <>
                   <p className="label text-ink-soft">Upload et traitement en cours…</p>
                   <div className="w-56 h-1 bg-line overflow-hidden"><div className="h-full bg-terracotta transition-all" style={{ width: `${progress}%` }} /></div>
-                  <p className="meta">{progress} % · miniatures et filigrane générés à l'arrivée</p>
+                  <p className="meta">{progress} % · miniatures et filigrane générés à l&apos;arrivée</p>
                 </>
               ) : (
                 <>

@@ -1,0 +1,90 @@
+# Contrôle automatique à chaque envoi de code.
+#
+# Objectif : qu'aucune régression des trois défauts critiques corrigés le
+# 16/12/2026 (cloisonnement des galeries par propriétaire, course sur le quota
+# de photos incluses, contrôle du montant encaissé) ne puisse repartir en
+# production sans que quelqu'un soit prévenu.
+#
+# Ce fichier ne déploie rien : Railway reste déclenché à la main.
+name: Contrôles
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  backend:
+    name: Backend — types, build, tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Installation
+        working-directory: backend
+        run: npm ci
+      - name: Client Prisma
+        working-directory: backend
+        run: npx prisma generate
+      - name: Types
+        working-directory: backend
+        run: npx tsc --noEmit
+      - name: Compilation
+        working-directory: backend
+        run: npm run build
+      - name: Tests unitaires
+        working-directory: backend
+        run: npm test -- --ci
+
+  frontend:
+    name: Frontend — types, lint, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Installation
+        working-directory: frontend
+        run: npm ci
+      - name: Types
+        working-directory: frontend
+        run: npx tsc --noEmit
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+      - name: Compilation
+        working-directory: frontend
+        # Les variables NEXT_PUBLIC_* sont figées à la compilation : on vérifie
+        # ici que la construction aboutit, pas qu'elle vise la production.
+        env:
+          API_URL: http://localhost:3001
+          NEXT_PUBLIC_API_URL: http://localhost:3001
+        run: npm run build
+
+  secrets:
+    name: Aucun secret dans le dépôt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recherche de fichiers sensibles suivis par git
+        run: |
+          # Un .env ou un fichier de secrets committé par inadvertance est la
+          # fuite la plus courante. On échoue tout de suite, avant la revue.
+          # .env.example ne contient que des valeurs factices : il est voulu.
+          suspects=$(git ls-files \
+            | grep -Ei '(^|/)(\.env($|\.)|secrets?-.*\.txt$|.*\.pem$|.*\.p12$)' \
+            | grep -v '\.env\.example$' || true)
+          if [ -n "$suspects" ]; then
+            echo "Fichiers sensibles suivis par git :"
+            echo "$suspects"
+            exit 1
+          fi
+          echo "Aucun fichier sensible suivi."

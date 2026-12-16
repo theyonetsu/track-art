@@ -17,7 +17,7 @@ RUN npx prisma generate
 COPY backend/prisma/migrations ./prisma/migrations
 
 COPY backend/src ./src
-COPY backend/tsconfig.json ./
+COPY backend/tsconfig.json backend/tsconfig.build.json ./
 
 RUN npm run build
 

@@ -95,7 +95,7 @@ export default function GalleryClient({ gallery, initialPhotos, paypalClientId, 
     setLightbox(lightboxList[(lightboxIndex + dir + lightboxList.length) % lightboxList.length]);
   }, [lightboxIndex, lightboxList]);
 
-  function toggle(id: string) { setSelected((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; }); }
+  function toggle(id: string) { setSelected((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; }); }
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
