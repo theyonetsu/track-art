@@ -459,14 +459,46 @@ function CardButton({ t, kind, galleryId, photoIds, headers, amount }: { t: Dict
 }
 
 // ─── Tiroir ───────────────────────────────────────────────────────────────────
+/**
+ * Tiroir de paiement.
+ *
+ * Il montait depuis le bas et grandissait avec son contenu. Quand le module
+ * PayPal déplie son formulaire de carte — une quinzaine de champs — le tiroir
+ * dépassait l'écran : le client devait deviner qu'il fallait faire défiler,
+ * et la page défilait derrière en même temps. On perd des achats là-dessus.
+ *
+ * Désormais : centré sur ordinateur, feuille du bas sur téléphone, mais dans
+ * les deux cas une hauteur bornée, un titre qui reste visible, et un corps qui
+ * défile tout seul. Le défilement de la page est gelé tant qu'il est ouvert,
+ * pour qu'il n'y ait qu'une seule chose qui bouge.
+ */
 function Drawer({ title, onClose, children, closeLabel = 'Fermer' }: { title: string; onClose: () => void; children: React.ReactNode; closeLabel?: string }) {
+  useEffect(() => {
+    const avant = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = avant; };
+  }, []);
+
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-end">
+    <div className="fixed inset-0 z-50 flex justify-center items-end sm:items-center sm:p-6">
       <div className="absolute inset-0 bg-ink/50 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative bg-sand border-t border-line w-full max-h-[85vh] overflow-y-auto slide-up" style={{ boxShadow: '0 -24px 60px -20px rgba(34,27,24,0.5)' }}>
-        <div className="flex justify-center pt-3 pb-1"><div className="w-10 h-0.5 bg-line rounded-full" /></div>
-        <div className="px-5 pb-8 pt-4 max-w-lg mx-auto w-full">
-          <div className="flex items-center justify-between mb-6"><h2 className="font-serif text-2xl">{title}</h2><button onClick={onClose} className="w-11 h-11 -mr-2 flex items-center justify-center text-muted hover:text-ink text-2xl leading-none transition-colors" aria-label={closeLabel}>×</button></div>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="relative bg-sand border-t sm:border border-line w-full sm:max-w-lg max-h-[88vh] sm:max-h-[85vh] flex flex-col slide-up"
+        style={{ boxShadow: '0 -24px 60px -20px rgba(34,27,24,0.5)' }}
+      >
+        <div className="shrink-0 px-5 pt-3">
+          <div className="flex justify-center pb-2 sm:hidden"><div className="w-10 h-0.5 bg-line rounded-full" /></div>
+          <div className="flex items-center justify-between pb-4 border-b border-line">
+            <h2 className="font-serif text-2xl">{title}</h2>
+            <button onClick={onClose} className="w-11 h-11 -mr-2 flex items-center justify-center text-muted hover:text-ink text-2xl leading-none transition-colors" aria-label={closeLabel}>×</button>
+          </div>
+        </div>
+        {/* overscroll-contain : arrivé en bout de course, le geste ne repart
+            pas sur la page derrière. */}
+        <div className="flex-1 overflow-y-auto overscroll-contain px-5 pb-8 pt-5">
           {children}
         </div>
       </div>
@@ -554,6 +586,28 @@ function PayPalButtons({ t, lang, paypalClientId, create, onDone }: { t: Dict; l
     return () => { if (document.head.contains(script)) document.head.removeChild(script); delete (window as unknown as { paypal?: PayPalSdk }).paypal; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paypalClientId, lang]);
+
+  /**
+   * Le formulaire de carte de PayPal se déplie dans son iframe, qui grandit
+   * d'un coup de plusieurs centaines de pixels. Sans rien faire, il s'ouvre
+   * hors de l'écran et le client croit qu'il ne s'est rien passé. On suit la
+   * hauteur du conteneur et on amène le bas du formulaire dans le champ de
+   * vision dès qu'il grandit.
+   */
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let hauteur = el.offsetHeight;
+    const obs = new ResizeObserver(() => {
+      const nouvelle = el.offsetHeight;
+      if (nouvelle > hauteur + 40) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      }
+      hauteur = nouvelle;
+    });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
 
   return (
     <div>

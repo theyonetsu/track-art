@@ -32,10 +32,25 @@ export class PhotosService {
     const gallery = await this.ownedGallery(galleryId, actor);
     const settings = await this.galleries.effectiveSettings(gallery);
     const last = await this.prisma.photo.findFirst({ where: { galleryId }, orderBy: { sortOrder: 'desc' } });
-    let order = (last?.sortOrder ?? 0) + 1;
+    const order = (last?.sortOrder ?? 0) + 1;
 
-    const results = [];
-    for (const file of files) {
+    /**
+     * Les photos étaient traitées une par une : pour chacune, le serveur
+     * attendait sharp, puis attendait Cloudflare, pendant que le client ne
+     * faisait rien. Sur un lot de 20, ces attentes s'additionnaient.
+     *
+     * On en traite 3 de front. Pas davantage : une photo de reflex décompressée
+     * occupe plus de 70 Mo en mémoire, et sharp sature le processeur. Trois est
+     * le compromis entre le gain et le risque de faire tomber le conteneur.
+     *
+     * L'ordre d'affichage est figé AVANT de paralléliser, à partir de l'index
+     * du fichier : sans ça, les photos arriveraient dans l'ordre où elles
+     * finissent, et le photographe retrouverait sa série mélangée.
+     */
+    const EN_PARALLELE = 3;
+    const results: Awaited<ReturnType<typeof this.prisma.photo.create>>[] = new Array(files.length);
+
+    const traiter = async (file: Express.Multer.File, index: number) => {
       const photoId = randomUUID();
       const base = `galleries/${galleryId}/${photoId}`;
       const [preview, watermark, meta] = await Promise.all([
@@ -48,18 +63,26 @@ export class PhotosService {
         this.storage.upload(`${base}-preview`, preview, 'image/jpeg'),
         this.storage.upload(`${base}-watermark`, watermark, 'image/jpeg'),
       ]);
-      const photo = await this.prisma.photo.create({
+      results[index] = await this.prisma.photo.create({
         data: {
           id: photoId, galleryId,
           originalKey: `${base}-original`, previewKey: `${base}-preview`, watermarkKey: `${base}-watermark`,
           filename: file.originalname?.slice(0, 200) ?? null,
           width: meta.width ?? null, height: meta.height ?? null,
           price: settings.extraPhotoPrice,
-          sortOrder: order++,
+          sortOrder: order + index,
         },
       });
-      results.push(photo);
-    }
+    };
+
+    let curseur = 0;
+    const ouvrier = async () => {
+      while (curseur < files.length) {
+        const i = curseur++;
+        await traiter(files[i], i);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(EN_PARALLELE, files.length) }, ouvrier));
     if (!gallery.coverPhotoId && results.length) {
       await this.prisma.gallery.update({ where: { id: galleryId }, data: { coverPhotoId: results[0].id } });
     }

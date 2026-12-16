@@ -64,6 +64,18 @@ export default function AdminGalleryPage() {
     } catch (e) { notify(e instanceof Error ? e.message : "Erreur", true); } finally { setSaving(false); }
   }
 
+  /**
+   * L'envoi vit dans l'onglet : le fermer annule tout ce qui est en vol. Rien
+   * n'avertissait le photographe, qui pouvait perdre la fin d'une série de
+   * 300 photos par un réflexe de fermeture.
+   */
+  useEffect(() => {
+    if (!uploading) return;
+    const garde = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", garde);
+    return () => window.removeEventListener("beforeunload", garde);
+  }, [uploading]);
+
   // ─── Upload ────────────────────────────────────────────────────────────────
   /**
    * Le serveur accepte 20 fichiers par envoi, mais le nombre ne suffit pas :
@@ -112,14 +124,35 @@ export default function AdminGalleryPage() {
     }
     if (lot.length) lots.push(lot);
 
+    /**
+     * Les lots partaient un par un : pendant que le serveur découpait les
+     * aperçus et les poussait vers le stockage, le lien montant ne faisait
+     * rien. Trois envois en vol remplissent le tuyau sans saturer le serveur
+     * ni la mémoire du navigateur.
+     */
+    const EN_PARALLELE = 3;
     let done = 0;
+    const avancement = new Map<number, number>();
+    const rafraichir = () => {
+      let fait = done;
+      for (const [i, f] of avancement) fait += f * lots[i].length;
+      setProgress(Math.min(99, Math.round((fait / files.length) * 100)));
+    };
+
     try {
-      for (const lot of lots) {
-        await uploadChunk(lot, (f) => setProgress(Math.round(((done + f * lot.length) / files.length) * 100)));
-        done += lot.length;
-        setProgress(Math.round((done / files.length) * 100));
-        if (lots.length > 1) load(); // la grille se remplit lot par lot
-      }
+      let suivant = 0;
+      const ouvrier = async () => {
+        while (suivant < lots.length) {
+          const i = suivant++;
+          await uploadChunk(lots[i], (f) => { avancement.set(i, f); rafraichir(); });
+          avancement.delete(i);
+          done += lots[i].length;
+          rafraichir();
+          if (lots.length > 1) load(); // la grille se remplit au fil de l'eau
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(EN_PARALLELE, lots.length) }, ouvrier));
+      setProgress(100);
       notify(`${files.length} photo${files.length > 1 ? "s" : ""} ajoutée${files.length > 1 ? "s" : ""}`);
     } catch (e) {
       notify(done > 0 ? `${done} photo${done > 1 ? "s" : ""} ajoutée${done > 1 ? "s" : ""}, puis : ${e instanceof Error ? e.message : "erreur"}` : e instanceof Error ? e.message : "Erreur", true);
