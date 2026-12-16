@@ -13,6 +13,7 @@ module.exports = {
   rootDir: 'src',
   testRegex: '.*\\.spec\\.ts$',
   transform: { '^.+\\.ts$': ['ts-jest', { tsconfig: '<rootDir>/../tsconfig.json' }] },
+  setupFiles: ['<rootDir>/../test/env.ts'],
   moduleNameMapper: { '^bcrypt$': '<rootDir>/../test/bcrypt-mock.js' },
   collectCoverageFrom: ['**/*.ts', '!**/*.module.ts', '!main.ts'],
 };
