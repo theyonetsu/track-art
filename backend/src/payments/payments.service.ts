@@ -1,5 +1,6 @@
 import { Injectable, BadRequestException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { Actor, ownerWhere } from '../auth/actor';
 import { GalleriesService } from '../galleries/galleries.service';
 import { EmailService } from '../email/email.service';
 
@@ -159,9 +160,9 @@ export class PaymentsService {
   /**
    * Confirmation au client après un paiement abouti. Le code existait mais
    * n'était appelé nulle part : personne n'a jamais reçu de confirmation de
-   * Track.Art, seulement le reçu de PayPal. Volontairement sans await bloquant
-   * le résultat du paiement : un envoi raté ne doit jamais faire échouer un
-   * déblocage de photos déjà payées.
+   * Track.Art, seulement le reçu de PayPal. Appelée hors transaction et
+   * enveloppée dans un try/catch : un envoi raté ne doit jamais faire échouer
+   * un déblocage de photos déjà payées.
    */
   private async confirmerAuClient(galleryId: string, nbPhotos: number) {
     if (!this.email.actif) return;
@@ -174,42 +175,70 @@ export class PaymentsService {
     }
   }
 
+  /**
+   * Applique un paiement confirmé, dans une transaction.
+   *
+   * Avant : le paiement passait à « completed » PUIS les photos étaient
+   * déverrouillées, sans transaction. Une coupure entre les deux laissait un
+   * paiement encaissé et des photos verrouillées — et comme captureOrder
+   * court-circuite tout paiement déjà « completed », la situation était
+   * définitive. L'argent était pris, les fichiers jamais livrés.
+   */
   private async applyPayment(payment: { id: string; type: string; galleryId: string; amount: number; photoIds: string[] }) {
-    await this.prisma.payment.update({ where: { id: payment.id }, data: { status: 'completed' } });
+    const resultat = await this.prisma.$transaction(async (tx) => {
+      await tx.payment.update({ where: { id: payment.id }, data: { status: 'completed' } });
 
-    if (payment.type === 'BuyAllPhotos') {
-      const r = await this.prisma.photo.updateMany({ where: { galleryId: payment.galleryId, unlocked: false }, data: { unlocked: true, paid: true } });
-      this.logger.log(`Paiement ${payment.id} — toutes les photos déverrouillées (${r.count})`);
-      await this.confirmerAuClient(payment.galleryId, r.count);
-      return { success: true, all: true, count: r.count };
-    }
+      if (payment.type === 'BuyAllPhotos') {
+        const r = await tx.photo.updateMany({ where: { galleryId: payment.galleryId, unlocked: false }, data: { unlocked: true, paid: true } });
+        this.logger.log(`Paiement ${payment.id} — toutes les photos déverrouillées (${r.count})`);
+        return { reponse: { success: true, all: true, count: r.count }, nbPhotos: r.count };
+      }
 
-    if (payment.type === 'ExtendGallery') {
-      const g = await this.prisma.gallery.findUnique({ where: { id: payment.galleryId } });
-      const settings = await this.galleries.effectiveSettings(g);
-      const base = g.expiresAt && g.expiresAt > new Date() ? g.expiresAt : new Date();
-      const expiresAt = new Date(base.getTime() + settings.extensionDays * 86400000);
-      await this.prisma.extension.create({ data: { galleryId: g.id, days: settings.extensionDays, amount: payment.amount } });
-      await this.prisma.gallery.update({ where: { id: g.id }, data: { expiresAt } });
-      this.logger.log(`Galerie ${g.id} prolongée de ${settings.extensionDays} jours`);
-      await this.confirmerAuClient(payment.galleryId, 0);
-      return { success: true, extended: true, expiresAt };
-    }
+      if (payment.type === 'ExtendGallery') {
+        const g = await tx.gallery.findUnique({ where: { id: payment.galleryId } });
+        if (!g) throw new BadRequestException('Galerie introuvable pour ce paiement');
+        const settings = await this.galleries.effectiveSettings(g);
+        const base = g.expiresAt && g.expiresAt > new Date() ? g.expiresAt : new Date();
+        const expiresAt = new Date(base.getTime() + settings.extensionDays * 86400000);
+        await tx.extension.create({ data: { galleryId: g.id, days: settings.extensionDays, amount: payment.amount } });
+        await tx.gallery.update({ where: { id: g.id }, data: { expiresAt } });
+        this.logger.log(`Galerie ${g.id} prolongée de ${settings.extensionDays} jours`);
+        return { reponse: { success: true, extended: true, expiresAt }, nbPhotos: 0 };
+      }
 
-    // Photos : les incluses restent gratuites, le reste est marqué payé
-    const { included, extras } = await this.splitSelection(payment.galleryId, payment.photoIds).catch(() => ({ included: [], extras: [] } as any));
-    if (included.length) {
-      await this.prisma.photo.updateMany({ where: { id: { in: included.map((p: any) => p.id) } }, data: { unlocked: true, paid: false } });
-    }
-    if (extras.length) {
-      await this.prisma.photo.updateMany({ where: { id: { in: extras.map((p: any) => p.id) } }, data: { unlocked: true, paid: true } });
-    }
-    // Filet de sécurité : tout ce qui figure dans le paiement est déverrouillé
-    await this.prisma.photo.updateMany({ where: { id: { in: payment.photoIds }, unlocked: false }, data: { unlocked: true, paid: true } });
+      // Photos : les incluses restent gratuites, le reste est marqué payé.
+      // L'erreur de splitSelection était avalée, et le « filet de sécurité »
+      // marquait alors TOUT en paid:true — y compris les photos du forfait, qui
+      // cessaient de consommer le quota et le rechargeaient. On journalise donc
+      // le repli au lieu de le subir en silence.
+      let included: { id: string }[] = [];
+      let extras: { id: string }[] = [];
+      try {
+        const split = await this.splitSelection(payment.galleryId, payment.photoIds);
+        included = split.included;
+        extras = split.extras;
+      } catch (err) {
+        this.logger.warn(
+          `Paiement ${payment.id} : répartition incluses/extras impossible (${(err as Error).message}). ` +
+            `Déverrouillage de secours des ${payment.photoIds.length} photo(s) payées.`,
+        );
+      }
+      if (included.length) {
+        await tx.photo.updateMany({ where: { id: { in: included.map((p) => p.id) } }, data: { unlocked: true, paid: false } });
+      }
+      if (extras.length) {
+        await tx.photo.updateMany({ where: { id: { in: extras.map((p) => p.id) } }, data: { unlocked: true, paid: true } });
+      }
+      // Filet : une photo payée reste due au client même si la répartition a échoué.
+      await tx.photo.updateMany({ where: { id: { in: payment.photoIds }, unlocked: false }, data: { unlocked: true, paid: true } });
 
-    this.logger.log(`Paiement ${payment.id} — ${payment.photoIds.length} photos déverrouillées`);
-    await this.confirmerAuClient(payment.galleryId, payment.photoIds.length);
-    return { success: true, photoIds: payment.photoIds };
+      this.logger.log(`Paiement ${payment.id} — ${payment.photoIds.length} photos déverrouillées`);
+      return { reponse: { success: true, photoIds: payment.photoIds }, nbPhotos: payment.photoIds.length };
+    });
+
+    // Hors transaction : un email qui échoue ne doit jamais annuler une livraison.
+    await this.confirmerAuClient(payment.galleryId, resultat.nbPhotos);
+    return resultat.reponse;
   }
 
   /** Prolongation payante de la galerie (prix et durée du photographe) */
@@ -377,25 +406,36 @@ export class PaymentsService {
   }
 
   /** Historique des ventes du photographe */
-  async listForUser(actor: { sub: string; role: string }) {
+  async listForUser(actor: Actor) {
     return this.prisma.payment.findMany({
-      where: { ...(actor.role === 'SUPERADMIN' ? {} : { userId: actor.sub }) },
+      where: { ...ownerWhere(actor) },
       include: { gallery: { select: { id: true, title: true, clientName: true } } },
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
   }
 
-  async createPayment(data: any) {
-    return this.prisma.payment.create({ data });
-  }
-
-  async confirmPayment(paypalId: string) {
-    const payment = await this.prisma.payment.findFirst({ where: { paypalId } });
-    if (!payment) return null;
-    return this.prisma.payment.update({
-      where: { id: payment.id },
-      data: { status: 'completed' },
-    });
-  }
+  /**
+   * Le webhook PayPal a été retiré, pas désactivé par prudence excessive.
+   *
+   * Tel qu'il était écrit, il n'authentifiait rien : un POST anonyme contenant
+   * un identifiant de commande suffisait à passer un paiement en « completed »
+   * SANS débloquer la moindre photo. Deux conséquences, les deux graves :
+   * un chiffre d'affaires fictif dans les statistiques, et surtout un déni de
+   * paiement définitif — captureOrder court-circuite tout paiement déjà
+   * « completed », donc le client qui payait ensuite pour de vrai ne recevait
+   * jamais ses fichiers, sans voie de rattrapage.
+   *
+   * Il était de toute façon inopérant : il cherchait `resource.id`, qui est
+   * l'identifiant de CAPTURE, alors que `paypalId` stocke celui de la COMMANDE.
+   * Aucun vrai webhook PayPal n'a jamais trouvé de ligne correspondante.
+   *
+   * La confirmation se fait de manière synchrone dans captureOrder, qui
+   * interroge PayPal lui-même : c'est suffisant pour ce service. Si un webhook
+   * devient nécessaire un jour, il faudra vérifier la signature auprès de
+   * /v1/notifications/verify-webhook-signature avec un PAYPAL_WEBHOOK_ID, et
+   * résoudre le paiement par l'identifiant de commande
+   * (`resource.supplementary_data.related_ids.order_id`), puis passer par
+   * applyPayment et non par une simple mise à jour de statut.
+   */
 }

@@ -44,9 +44,7 @@ export class PaymentsController {
   @Get('mine')
   mine(@Req() req) { return this.svc.listForUser(req.user); }
 
-  @Post('webhook')
-  async webhook(@Body() body: any) {
-    if (body?.event_type === 'PAYMENT.CAPTURE.COMPLETED') await this.svc.confirmPayment(body.resource?.id);
-    return { received: true };
-  }
+  // La route POST /payments/webhook a été supprimée : elle acceptait n'importe
+  // quel appel anonyme pour marquer un paiement « completed ». Voir le
+  // commentaire en fin de payments.service.ts.
 }

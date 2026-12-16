@@ -22,8 +22,9 @@ export default function AdminLogin() {
       const res = await fetch(`${API}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Identifiants invalides");
-      setToken(data.access_token);
-      if (data.totpEnabled) setStep("totp");
+      // En 2FA, le serveur ne délivre plus de session tant que le code n'est pas
+      // fourni : il rend un jeton intermédiaire valable 5 minutes.
+      if (data.totpEnabled) { setToken(data.totp_token); setStep("totp"); }
       else { localStorage.setItem("token", data.access_token); router.push("/admin/dashboard"); }
     } catch (err) { setError(err instanceof Error ? err.message : "Erreur"); } finally { setLoading(false); }
   }
@@ -31,9 +32,10 @@ export default function AdminLogin() {
   async function handleTotp(e: React.FormEvent) {
     e.preventDefault(); setLoading(true); setError("");
     try {
-      const res = await fetch(`${API}/auth/verify-2fa`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ token: totp }) });
-      if (!res.ok) throw new Error("Code invalide");
-      localStorage.setItem("token", token); router.push("/admin/dashboard");
+      const res = await fetch(`${API}/auth/login-2fa`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ totp_token: token, code: totp }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Code invalide");
+      localStorage.setItem("token", data.access_token); router.push("/admin/dashboard");
     } catch (err) { setError(err instanceof Error ? err.message : "Erreur"); } finally { setLoading(false); }
   }
 

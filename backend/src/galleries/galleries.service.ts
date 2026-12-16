@@ -5,7 +5,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { SettingsService } from '../settings/settings.service';
 
-type Actor = { sub: string; role: string };
+import { Actor, ownerWhere } from '../auth/actor';
+import { Logger } from '@nestjs/common';
 
 /** Champs modifiables par le photographe */
 const EDITABLE = [
@@ -23,10 +24,12 @@ export class GalleriesService {
     private settings: SettingsService,
   ) {}
 
+  private readonly logger = new Logger(GalleriesService.name);
+
   // ─── Helpers ────────────────────────────────────────────────────────────────
 
   private ownerFilter(actor: Actor) {
-    return actor.role === 'SUPERADMIN' ? {} : { userId: actor.sub };
+    return ownerWhere(actor);
   }
 
   private async findOwned(id: string, actor: Actor) {
@@ -135,10 +138,32 @@ export class GalleriesService {
   }
 
   async update(id: string, actor: Actor, body: Record<string, unknown>) {
-    await this.findOwned(id, actor);
+    const avant = await this.findOwned(id, actor);
+    const prixAvant = (await this.effectiveSettings(avant)).extraPhotoPrice;
+
     const data = await this.sanitize(body);
     const g = await this.prisma.gallery.update({ where: { id }, data: data as any });
     if ('password' in body) await this.setPassword(id, actor, body.password ? String(body.password) : null);
+
+    /**
+     * Photo.price est figé à l'upload, mais le prix affiché au client est
+     * recalculé à la volée depuis les réglages. Changer le tarif de la galerie
+     * modifiait donc l'affichage sans modifier ce qui était réellement
+     * facturé : le photographe annonçait 8 € et encaissait 2 €.
+     *
+     * On réaligne les photos encore verrouillées qui portaient exactement
+     * l'ancien tarif. Celles dont le prix a été fixé à la main à une autre
+     * valeur gardent le leur, et une photo déjà vendue n'est jamais retouchée.
+     */
+    const prixApres = (await this.effectiveSettings(g)).extraPhotoPrice;
+    if (prixApres !== prixAvant) {
+      const { count } = await this.prisma.photo.updateMany({
+        where: { galleryId: id, unlocked: false, price: prixAvant },
+        data: { price: prixApres },
+      });
+      if (count) this.logger.log(`Galerie ${id} : ${count} photo(s) réalignées de ${prixAvant} € à ${prixApres} €`);
+    }
+
     return this.findById(id, actor);
   }
 
@@ -265,27 +290,60 @@ export class GalleriesService {
     return { includedUsed, includedRemaining: Math.max(0, maxSelection - includedUsed) };
   }
 
-  /** Confirmation gratuite des photos incluses dans le forfait */
+  /**
+   * Confirmation gratuite des photos incluses dans le forfait.
+   *
+   * Deux défauts corrigés ici, qui donnaient tous deux des photos payantes.
+   *
+   * 1. Le comptage du quota et le déblocage étaient deux requêtes séparées,
+   *    hors transaction. Deux confirmations lancées en parallèle lisaient le
+   *    même « il reste 30 » et débloquaient 60 photos. Tout est désormais dans
+   *    une transaction sérialisable : la seconde voit le quota consommé.
+   *
+   * 2. findMany sans orderBy rend les lignes dans l'ordre du heap Postgres, pas
+   *    dans celui de photoIds. Le `slice(includedRemaining)` examinait donc des
+   *    photos arbitraires, et il suffisait de permuter sa liste pour qu'une
+   *    photo payante échappe au contrôle. On trie maintenant du plus cher au
+   *    moins cher : l'ordre est déterministe, et le forfait couvre d'abord les
+   *    photos les plus chères, ce qui est aussi l'intérêt du client.
+   */
   async confirmSelection(slug: string, photoIds: string[], token?: string) {
     if (!Array.isArray(photoIds) || !photoIds.length) throw new BadRequestException('Aucune photo sélectionnée');
     const g0 = await this.prisma.gallery.findUnique({ where: { slug } });
     if (!g0) throw new NotFoundException('Galerie introuvable');
     const g = await this.assertPublicAccess(g0.id, token);
 
-    const photos = await this.prisma.photo.findMany({ where: { id: { in: photoIds }, galleryId: g.id, unlocked: false }, select: { id: true, price: true } });
-    if (!photos.length) throw new BadRequestException('Aucune photo valide à confirmer');
+    return this.prisma.$transaction(
+      async (tx) => {
+        const photos = await tx.photo.findMany({
+          where: { id: { in: photoIds }, galleryId: g.id, unlocked: false },
+          select: { id: true, price: true },
+          orderBy: [{ price: 'desc' }, { id: 'asc' }],
+        });
+        if (!photos.length) throw new BadRequestException('Aucune photo valide à confirmer');
 
-    const { includedRemaining } = await this.getQuota(g.id, g.maxSelection);
-    // Au-delà du forfait, seules les photos à 0 € peuvent être confirmées gratuitement
-    const billable = photos.slice(includedRemaining).filter((p) => p.price > 0);
-    if (billable.length) {
-      throw new BadRequestException(
-        includedRemaining > 0
-          ? `Votre forfait ne permet plus que ${includedRemaining} photo(s) incluse(s). Les photos supplémentaires sont payantes.`
-          : 'Chaque photo de cette galerie est payante.',
-      );
-    }
-    await this.prisma.photo.updateMany({ where: { id: { in: photos.map((p) => p.id) } }, data: { unlocked: true, paid: false } });
-    return { success: true, photoIds: photos.map((p) => p.id) };
+        const includedUsed = await tx.photo.count({ where: { galleryId: g.id, unlocked: true, paid: false } });
+        const includedRemaining = Math.max(0, g.maxSelection - includedUsed);
+
+        // Au-delà du forfait, seules les photos à 0 € restent confirmables.
+        const billable = photos.slice(includedRemaining).filter((p) => p.price > 0);
+        if (billable.length) {
+          throw new BadRequestException(
+            includedRemaining > 0
+              ? `Votre forfait ne permet plus que ${includedRemaining} photo(s) incluse(s). Les photos supplémentaires sont payantes.`
+              : 'Chaque photo de cette galerie est payante.',
+          );
+        }
+
+        // La condition `unlocked: false` rejoue le contrôle au moment de
+        // l'écriture : une photo débloquée entre-temps n'est pas recomptée.
+        await tx.photo.updateMany({
+          where: { id: { in: photos.map((p) => p.id) }, unlocked: false },
+          data: { unlocked: true, paid: false },
+        });
+        return { success: true, photoIds: photos.map((p) => p.id) };
+      },
+      { isolationLevel: 'Serializable' },
+    );
   }
 }

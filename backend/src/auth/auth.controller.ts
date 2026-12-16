@@ -30,4 +30,14 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @Post('verify-2fa')
   verify2fa(@Req() req, @Body() body: { token: string }) { return this.authService.verifyTotp(req.user.sub, body.token); }
+
+  /**
+   * Deuxième étape de connexion. Volontairement SANS JwtAuthGuard : le jeton
+   * présenté ici est le jeton intermédiaire `totp-pending`, que le guard
+   * refuse à dessein. C'est loginWithTotp qui le vérifie.
+   */
+  @Post('login-2fa')
+  login2fa(@Body() body: { totp_token: string; code: string }) {
+    return this.authService.loginWithTotp(body.totp_token, body.code);
+  }
 }

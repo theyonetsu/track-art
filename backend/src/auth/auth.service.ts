@@ -39,11 +39,47 @@ export class AuthService {
     return user;
   }
 
+  /**
+   * La double authentification était décorative : le jeton de session complet
+   * était délivré dès le mot de passe validé, et l'écran du code n'était qu'un
+   * affichage. Qui avait le mot de passe ignorait l'étape et utilisait le
+   * jeton. Désormais, quand la 2FA est active, login ne rend qu'un jeton
+   * intermédiaire (`kind: 'totp-pending'`, 5 minutes) que JwtStrategy refuse
+   * pour l'espace photographe : seul verifyTotp l'échange contre une session.
+   */
   async login(user: { id: string; email: string; role: string; totpEnabled: boolean; name?: string | null; studioName?: string | null }) {
+    if (user.totpEnabled) {
+      return {
+        totpEnabled: true,
+        totp_token: this.jwt.sign({ sub: user.id, kind: 'totp-pending' }, { expiresIn: '5m' }),
+      };
+    }
     const payload: JwtPayload = { sub: user.id, email: user.email, role: user.role };
     return {
       access_token: this.jwt.sign(payload),
-      totpEnabled: user.totpEnabled,
+      totpEnabled: false,
+      user: { id: user.id, email: user.email, role: user.role, name: user.name ?? null, studioName: user.studioName ?? null },
+    };
+  }
+
+  /** Deuxième étape de connexion : le code échange le jeton intermédiaire. */
+  async loginWithTotp(totpToken: string, code: string) {
+    let payload: { sub?: string; kind?: string };
+    try {
+      payload = this.jwt.verify(totpToken) as { sub?: string; kind?: string };
+    } catch {
+      throw new UnauthorizedException('Session de connexion expirée. Reconnectez-vous.');
+    }
+    if (payload.kind !== 'totp-pending' || !payload.sub) throw new UnauthorizedException('Jeton invalide');
+
+    const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
+    if (!user?.totpSecret) throw new UnauthorizedException('Double authentification non configurée');
+    const valid = speakeasy.totp.verify({ secret: user.totpSecret, encoding: 'ascii', token: code ?? '', window: 1 });
+    if (!valid) throw new UnauthorizedException('Code 2FA invalide');
+
+    const jwtPayload: JwtPayload = { sub: user.id, email: user.email, role: user.role };
+    return {
+      access_token: this.jwt.sign(jwtPayload),
       user: { id: user.id, email: user.email, role: user.role, name: user.name ?? null, studioName: user.studioName ?? null },
     };
   }
@@ -65,9 +101,11 @@ export class AuthService {
     return { qr, secret: secret.ascii };
   }
 
+  /** Active la 2FA après avoir prouvé que l'appareil génère bien les codes. */
   async verifyTotp(userId: string, token: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    const valid = speakeasy.totp.verify({ secret: user.totpSecret, encoding: 'ascii', token, window: 1 });
+    if (!user?.totpSecret) throw new BadRequestException("Commencez par générer un QR code avant de valider un code.");
+    const valid = speakeasy.totp.verify({ secret: user.totpSecret, encoding: 'ascii', token: token ?? '', window: 1 });
     if (!valid) throw new UnauthorizedException('Code 2FA invalide');
     await this.prisma.user.update({ where: { id: userId }, data: { totpEnabled: true } });
     return { success: true };

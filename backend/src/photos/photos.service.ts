@@ -5,7 +5,7 @@ import { StorageService } from '../storage/storage.service';
 import { ImageProcessingService } from '../image-processing/image-processing.service';
 import { GalleriesService } from '../galleries/galleries.service';
 
-type Actor = { sub: string; role: string };
+import { Actor, ownerWhere, requireUserId } from '../auth/actor';
 
 @Injectable()
 export class PhotosService {
@@ -17,14 +17,14 @@ export class PhotosService {
   ) {}
 
   private async ownedGallery(galleryId: string, actor: Actor) {
-    const g = await this.prisma.gallery.findFirst({ where: { id: galleryId, ...(actor.role === 'SUPERADMIN' ? {} : { userId: actor.sub }) } });
+    const g = await this.prisma.gallery.findFirst({ where: { id: galleryId, ...ownerWhere(actor) } });
     if (!g) throw new NotFoundException('Galerie introuvable');
     return g;
   }
 
   private async ownedPhoto(id: string, actor: Actor) {
     const p = await this.prisma.photo.findUnique({ where: { id }, include: { gallery: true } });
-    if (!p || (actor.role !== 'SUPERADMIN' && p.gallery.userId !== actor.sub)) throw new NotFoundException('Photo introuvable');
+    if (!p || (actor.role !== 'SUPERADMIN' && p.gallery.userId !== requireUserId(actor))) throw new NotFoundException('Photo introuvable');
     return p;
   }
 
